@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import TutorsExplorer from "@/components/Tutors/TutorsExplorer";
 import { fetchTutors } from "@/lib/tutor-directory";
@@ -92,7 +93,7 @@ export default async function OnlineTutorsPage({ searchParams }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(faqSchema) }}
       />
       <TutorsExplorer
         initialTutors={result.tutors}

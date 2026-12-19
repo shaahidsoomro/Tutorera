@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import { SITE_URL,SUPPORT_EMAIL } from "@/lib/site";
 import Link from "next/link";
 
@@ -16,7 +17,7 @@ export default function TrustArticle({ title, intro, path, sections, updated = "
   };
   return (
     <main style={{ background: "#fff", color: "#021550" }}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }} />
       <header style={{ background: "#021550", padding: "4.5rem 1.5rem", textAlign: "center" }}>
         <h1 style={{ color: "#fff", fontSize: "clamp(2rem,4vw,3rem)", marginBottom: "1rem" }}>{title}</h1>
         <p style={{ color: "#cbd5e1", maxWidth: 760, margin: "0 auto", lineHeight: 1.75 }}>{intro}</p>

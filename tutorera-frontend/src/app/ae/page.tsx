@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, GraduationCap, Home, Laptop, MapPin, ShieldCheck } from "lucide-react";
@@ -100,7 +101,7 @@ export default function UAELandingPage() {
 
   return (
     <main style={{ maxWidth: 1120, margin: "0 auto", padding: "clamp(2rem,4vw,3.5rem) 1.25rem 5rem", color: "#0f172a" }}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }} />
 
       <nav aria-label="Breadcrumb" style={{ fontSize: "0.9rem", marginBottom: "1.5rem", color: "#475569" }}>
         <Link href="/" style={{ color: "#0329b2" }}>Home</Link>{" / "}<span>UAE</span>

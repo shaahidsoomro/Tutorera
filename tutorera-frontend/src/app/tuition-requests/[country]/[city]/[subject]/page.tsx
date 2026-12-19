@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import TuitionRequestsExplorer from "@/components/TuitionRequests/TuitionRequestsExplorer";
 import type { RequestFilters } from "@/lib/tuition-requests";
 import { fetchRequests } from "@/lib/tuition-requests";
@@ -78,7 +79,7 @@ export default async function SubjectTuitionRequestsPage({ params, searchParams 
     <div>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(jsonLd) }}
       />
       <div style={{ background: "linear-gradient(135deg, #021550 0%, #0329B2 100%)", color: "white", padding: "2rem 1rem", textAlign: "center" }}>
         <p style={{ opacity: 0.7, fontSize: "0.875rem", marginBottom: "0.25rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tuition Requests</p>

@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import { MARKETS,getMarketByRoute } from "@/lib/markets";
 import { SITE_URL } from "@/lib/site";
 import { CITIES,LOCAL_SUBJECT_SLUGS,PRIMARY_CITY_SLUGS,SUBJECTS,fetchTutors } from "@/lib/tutor-directory";
@@ -65,7 +66,7 @@ export default async function MarketPage({ params }: Props) {
 
   return (
     <main style={{ maxWidth: 1120, margin: "0 auto", padding: "3rem 1.5rem 5rem" }}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }} />
       <p style={{ fontWeight: 700, color: "#0329b2" }}>{market.status === "LIVE" ? "Live market" : "Discovery beta"} · {market.currency} ({market.currencySymbol})</p>
       <h1 style={{ fontSize: "clamp(2rem, 5vw, 3.6rem)", lineHeight: 1.05, color: "#021550", maxWidth: 900 }}>Find Tutors & Tutoring Opportunities in {market.countryName}</h1>
       <p style={{ fontSize: "1.1rem", lineHeight: 1.7, maxWidth: 820 }}>Students post what they need and their preferred budget in {market.currency}. Eligible tutors can respond with offers or counter-offers. Students compare tutor profiles and choose who they want to learn with.</p>

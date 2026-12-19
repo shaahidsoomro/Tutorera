@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -108,7 +109,7 @@ export default async function CountryTutorsPage({ params, searchParams }: Props)
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }}
       />
       {/* Market status banner — explicit discovery/transactional label so users
           in non-live markets are never misled about booking availability. */}

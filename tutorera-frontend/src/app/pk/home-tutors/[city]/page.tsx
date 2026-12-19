@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import SeoTutorDirectory from "@/components/Tutors/SeoTutorDirectory";
 import { SITE_URL } from "@/lib/site";
 import { CITIES,LOCAL_SUBJECT_SLUGS,SUBJECTS,fetchTutors } from "@/lib/tutor-directory";
@@ -94,7 +95,7 @@ export default async function PakistanHomeTutorsCityPage({ params }: { params: P
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }} />
       <SeoTutorDirectory
         kind="city"
         value={city}

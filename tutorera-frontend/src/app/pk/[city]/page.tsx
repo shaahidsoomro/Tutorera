@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -36,7 +37,7 @@ export default async function PakistanStudentIntentPage({ params }: { params: Pr
     { "@type": "FAQPage", mainEntity: [{ "@type": "Question", name: page.question, acceptedAnswer: { "@type": "Answer", text: page.answer } }] },
   ] };
   return <main style={{ maxWidth: 960, margin: "0 auto", padding: "3rem 1.25rem 5rem", color: "#10224f" }}>
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }} />
     <nav aria-label="Breadcrumb" style={{ fontSize: ".9rem", marginBottom: "2rem" }}><Link href="/">Home</Link> / <Link href="/pk">Pakistan</Link> / {page.title}</nav>
     <p style={{ color: "#016EF8", fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase" }}>Student-first tutor matching</p>
     <h1 style={{ fontSize: "clamp(2rem,5vw,3.5rem)", lineHeight: 1.1, margin: ".5rem 0 1rem" }}>{page.title}</h1>

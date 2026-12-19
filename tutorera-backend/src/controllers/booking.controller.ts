@@ -41,7 +41,15 @@ export const getMyBookings = async (req: AuthRequest, res: Response): Promise<vo
   .populate("student", "name avatar")
   .populate("tutor", "name avatar")
   .populate("request", "subject level status")
-  .select("_id student tutor request amount finalAgreedRate currency pricingUnit status paymentStatus createdAt schedule teachingMode sessionCount")
+  .select([
+    "_id student tutor parent request amount finalAgreedRate currency pricingUnit",
+    "subtotal studentFee studentTotal isFirstSession",
+    "status paymentStatus createdAt schedule teachingMode sessionCount",
+    // Scheduling fields: computeNextOccurrence() below and the dashboards'
+    // reschedule UI read these, so they must be part of the projection.
+    "scheduleTimezone scheduledStartAt scheduledEndAt preferredDays preferredStartTime",
+    "sessionDurationMinutes expectedStartDate rescheduleProposal",
+  ].join(" "))
   .sort("-createdAt")
   .skip(skip)
   .limit(limitNum)
@@ -63,7 +71,8 @@ export const getMyBookings = async (req: AuthRequest, res: Response): Promise<vo
     });
 
     return {
-      ...booking.toObject(),
+      // `.lean()` above returns plain objects, which have no toObject().
+      ...booking,
       nextOccurrence, // { startAt, endAt, dayLabel, dateLabel, timeLabel } or null
     };
   });

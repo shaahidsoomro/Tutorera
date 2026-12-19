@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -55,7 +56,7 @@ export default async function SubjectPage({ params }: Props) {
   };
 
   return <main className={styles.page}>
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }} />
     <section className={styles.hero}><div className={styles.wrap}>
       <Link className={styles.back} href="/subjects"><ArrowLeft size={16} aria-hidden="true" /> All subjects</Link>
       <p className={styles.eyebrow}><GraduationCap size={16} aria-hidden="true" /> SUBJECT GUIDE</p>

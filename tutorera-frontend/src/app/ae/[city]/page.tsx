@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -102,7 +103,7 @@ export default async function UAECityPage({ params }: { params: Promise<{ city: 
 
   return (
     <main style={{ maxWidth: 960, margin: "0 auto", padding: "2.5rem 1.25rem 5rem" }}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(jsonLd) }} />
 
       <nav aria-label="Breadcrumb" style={{ fontSize: "0.9rem", marginBottom: "1.5rem", color: "#64748b" }}>
         <Link href="/">Home</Link>{" / "}<Link href="/ae">UAE</Link>{" / "}<span>{c.name}</span>

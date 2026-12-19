@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -50,7 +51,7 @@ export default function HowTutorOffersWorkPage() {
     <main style={{ color: "#021550" }}>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }}
       />
       <header
         style={{

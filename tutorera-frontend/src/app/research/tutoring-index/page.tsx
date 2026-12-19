@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import type { Metadata } from "next";
 import Link from "next/link";
 import styles from "./TutoringIndex.module.css";
@@ -45,7 +46,7 @@ export default async function TutoringIndexPage({ searchParams }: { searchParams
   const schema = { "@context": "https://schema.org", "@type": "Dataset", name: `TUTORERA Tutoring Index — ${selected.label}`, description: `Anonymized ${selected.currency} tutoring marketplace aggregates for ${selected.label}.`, url: `https://tutorera.ac.pk${path}?country=${selected.country}`, creator: { "@id": "https://tutorera.ac.pk/#organization" }, temporalCoverage: index ? `${index.period.from}/${index.period.to}` : undefined, dateModified: index?.period.to, isAccessibleForFree: true };
 
   return <main className={styles.main}>
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(schema) }} />
     <header className={styles.hero}><p>ORIGINAL MARKETPLACE RESEARCH</p><h1>Global Tutoring Index</h1><span>Country-specific benchmarks without mixing currencies or exposing individual transactions.</span></header>
     <div className={styles.content}>
       <nav className={styles.filters} aria-label="Tutoring Index market and period">

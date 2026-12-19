@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import { UI_COLORS } from "@/lib/brand";
 import { BookOpen,MessageSquare,Shield,Users } from "lucide-react";
 import type { Metadata } from "next";
@@ -22,7 +23,7 @@ export default function HelpPage() {
   const faqSchema = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faqs.map((faq) => ({ "@type": "Question", name: faq.q, acceptedAnswer: { "@type": "Answer", text: faq.a } })) };
   return (
     <div style={{ backgroundColor: 'white' }}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(faqSchema) }} />
       <section style={{ backgroundColor: C.primary, padding: '5rem 1.5rem', textAlign: 'center' }}>
         <h1 style={{ fontSize: 'clamp(2rem, 4vw, 3rem)', fontWeight: '800', color: 'white', marginBottom: '1rem' }}>Help Center</h1>
         <p style={{ color: '#9ca3af', fontSize: '1.05rem', maxWidth: '500px', margin: '0 auto' }}>

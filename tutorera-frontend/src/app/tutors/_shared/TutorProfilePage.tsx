@@ -5,6 +5,7 @@
 // functions below, so the actual rendering/metadata logic lives in exactly
 // one place. This file is prefixed with "_" so Next.js does not treat it
 // as a route segment.
+import { toJsonLd } from "@/lib/jsonLd";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -286,7 +287,7 @@ export async function TutorProfilePageBody({ tutor }: { tutor: TutorProfile | nu
       {indexableSelf && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(profileSchema) }}
+          dangerouslySetInnerHTML={{ __html: toJsonLd(profileSchema) }}
         />
       )}
 

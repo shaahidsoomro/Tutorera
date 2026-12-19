@@ -1,3 +1,4 @@
+import { toJsonLd } from "@/lib/jsonLd";
 import styles from "@/app/tutors/page.module.css";
 import TutorCard from "@/components/Tutors/TutorCard";
 import { fetchTutors,tutorProfileHref,type DirectoryKind,type TutorSearchFilters } from "@/lib/tutor-directory";
@@ -61,7 +62,7 @@ export default async function SeoTutorDirectory({ kind, value, filters, title, d
 
   return (
     <div className={styles.page}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(directorySchema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(directorySchema) }} />
       <div className={styles.hero}>
         <div className={styles.heroInner}>
           <h1 className={styles.heroTitle}>{title}</h1>

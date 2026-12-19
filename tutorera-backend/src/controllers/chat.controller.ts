@@ -154,14 +154,23 @@ export const getMyConversations = async (
   const conversations = await Conversation.find(filter)
     .populate("student", "name avatar")
     .populate("tutor", "name avatar")
-    .populate("booking", "amount status schedule")
+    // The schema field is `bookings` (an array); populating `booking` throws
+    // StrictPopulateError and broke the whole inbox.
+    .populate("bookings", "amount status schedule createdAt")
     .sort("-lastMessageAt")
     .skip(skip)
     .limit(limitNum);
 
+  // Clients read `conversation.booking`; expose the most recent booking there.
+  const conversationsWithBooking = conversations.map((conversation) => {
+    const plain = conversation.toObject() as Record<string, any>;
+    const bookings: any[] = Array.isArray(plain.bookings) ? plain.bookings : [];
+    return { ...plain, booking: bookings.length ? bookings[bookings.length - 1] : null };
+  });
+
   res.status(200).json({
     success: true,
-    conversations,
+    conversations: conversationsWithBooking,
     pagination: {
       total,
       page: pageNum,
