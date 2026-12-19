@@ -24,15 +24,15 @@ export const enforceCountryScope = (req: AuthRequest, res: Response, next: NextF
   // made country-aware yet. This is intentionally restrictive: a partial
   // filter must never become a cross-country data disclosure.
   //
-  // The check runs against req.originalUrl rather than req.path because
-  // Express strips the matching prefix from req.path when the middleware
-  // is attached via router.use("/sub-path", ...). Using originalUrl gives
-  // the full URL (e.g. /api/v1/tracking/admin/applications/...) and lets
-  // one supported-prefix list cover both /admin/* routes and sub-router
-  // routes without caring where the middleware was mounted. Audit P0-3:
-  // /admin/applications is the tutor application-review surface served
-  // by routes/tracking.routes.ts (mounted at /api/v1/tracking).
-  const supported = ["/marketplace/requests", "/marketplace/offers", "/markets", "/geography", "/onboarding", "/users", "/safety/cases", "/integrity", "/admin/applications"].some((prefix) => req.originalUrl.includes(prefix));
+  // The check runs against req.path rather than req.originalUrl because
+  // originalUrl includes the query string. A request like
+  // /admin/bookings?x=/users would otherwise match the /users prefix
+  // through its query string and bypass the scope gate. req.path is the
+  // URL path without the query string, so only the actual route matters.
+  // This middleware is mounted at the top-level admin router, so req.path
+  // is the full path (e.g. /api/v1/admin/bookings) without any prefix
+  // stripping.
+  const supported = ["/marketplace/requests", "/marketplace/offers", "/markets", "/geography", "/onboarding", "/users", "/safety/cases", "/integrity", "/admin/applications", "/bookings", "/payouts"].some((prefix) => req.path.includes(prefix));
   if (!supported) {
     res.status(403).json({ success: false, code: "COUNTRY_SCOPE_ROUTE_UNSUPPORTED", message: "This administrative resource is not yet available in country-scoped mode." });
     return;

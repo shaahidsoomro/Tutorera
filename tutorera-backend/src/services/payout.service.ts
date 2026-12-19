@@ -346,7 +346,10 @@ export async function markPayoutFailed(input: PayoutFailureInput): Promise<void>
     await session.withTransaction(async () => {
       const payout = await TutorPayout.findOne({ transferRef: input.transferRef }, null, { session });
       if (!payout) throw new PayoutError(404, "PAYOUT_NOT_FOUND", `Payout ${input.transferRef} not found`);
-      if (!["pending", "requested", "initiated"].includes(payout.state)) {
+      // "initiated" means an external transfer was already recorded — money may
+      // already have been sent. Only pending/requested payouts (no transfer yet)
+      // can be failed.
+      if (!["pending", "requested"].includes(payout.state)) {
         throw new PayoutError(409, "PAYOUT_NOT_FAILABLE", `Payout ${input.transferRef} cannot be failed from state ${payout.state}`);
       }
 
@@ -355,9 +358,11 @@ export async function markPayoutFailed(input: PayoutFailureInput): Promise<void>
       payout.adminNote = input.adminNote.trim();
       await payout.save({ session });
 
-      // Return bookings to pending so they re-enter the next payout run
+      // Return only bookings that are still processing to pending. Paid bookings
+      // must stay paid; held bookings must stay held. Never overwrite a terminal
+      // state.
       await Booking.updateMany(
-        { _id: { $in: payout.bookings } },
+        { _id: { $in: payout.bookings }, payoutStatus: "processing" },
         { $set: { payoutStatus: "pending", payoutNote: `Payout failed (${input.transferRef}): ${input.adminNote}` } },
         { session }
       );
@@ -370,7 +375,7 @@ export async function markPayoutFailed(input: PayoutFailureInput): Promise<void>
 
       logger.warn(
         { transferRef: input.transferRef, adminId: input.adminId, tutorId: payout.tutor, note: input.adminNote },
-        "Payout marked failed by admin — bookings returned to pending"
+        "Payout marked failed by admin — processing bookings returned to pending"
       );
     });
   } finally {

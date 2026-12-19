@@ -143,6 +143,12 @@ export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void
     return;
   }
 
+  // A rejection without a reason is an opaque gate bypass.
+  if (status === "rejected" && (!reason || reason.trim().length < 8)) {
+    res.status(400).json({ success: false, message: "A rejection reason of at least 8 characters is required." });
+    return;
+  }
+
   const profile = await TutorProfile.findById(req.params.id);
   if (!profile) {
     res.status(404).json({ success: false, message: "Tutor profile not found" });
@@ -163,24 +169,32 @@ export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void
   const io = req.app.get("io");
   const now = new Date();
 
+  // Only approve a component when a document has actually been submitted.
+  // "not_submitted" means no document exists — approving it would bypass
+  // the entire verification gate.
   const component = (kind: "cnic" | "degree" | "demoVideo" | "police") => {
-    (profile as any)[`${kind}VerificationStatus`] = status;
+    const statusField = `${kind}VerificationStatus`;
+    const currentStatus = (profile as any)[statusField];
+    if (status === "approved" && currentStatus === "not_submitted") {
+      return;
+    }
+    (profile as any)[statusField] = status;
     (profile as any)[`${kind}RejectionReason`] = status === "rejected" ? (reason || "") : "";
     (profile as any)[`${kind}ReviewedAt`] = now;
   };
   component("cnic");
   component("degree");
   component("demoVideo");
-  if (profile.policeVerificationStatus !== "not_required") {
+  if (profile.policeVerificationStatus !== "not_required" && profile.policeVerificationStatus !== "not_submitted") {
     component("police");
   }
 
   profile.verificationStatus = status;
   profile.isVerified = status === "approved";
-  profile.adminApprovalExempt = status === "approved";
-  profile.adminApprovalExemptAt = status === "approved" ? now : undefined;
-  profile.adminApprovalExemptBy = status === "approved" ? req.user?._id : undefined;
-  profile.rejectionReason = status === "rejected" ? (reason || "") : "";
+  // Do NOT set adminApprovalExempt here. That flag bypasses every eligibility
+  // gate and must be granted explicitly, never as a side effect of a verify
+  // decision.
+  profile.rejectionReason = status === "rejected" ? (reason?.trim() || "") : "";
   profile.lastStatusChangeAt = now;
   // Some applications pre-date the expanded level enum (for example
   // "Matric" and "O-Level"). A verification decision must not revalidate and
@@ -301,6 +315,14 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
     return;
   }
 
+  // A rejection without a reason is an opaque gate bypass. Every rejection
+  // must carry a documented reason so the tutor can remediate and auditors
+  // can see why an application was turned down.
+  if (status === "rejected" && (!reason || reason.trim().length < 8)) {
+    res.status(400).json({ success: false, message: "A rejection reason of at least 8 characters is required." });
+    return;
+  }
+
   const actor = {
     name: req.user?.name || "Admin",
     role: "admin" as const,
@@ -327,24 +349,35 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
         continue;
       }
 
+      // Only approve a component when a document has actually been submitted.
+      // "not_submitted" means no document exists — approving it would bypass
+      // the entire verification gate. "not_required" (police only) means the
+      // component is not applicable and should not be touched.
       const component = (kind: "cnic" | "degree" | "demoVideo" | "police") => {
-        (profile as any)[`${kind}VerificationStatus`] = status;
+        const statusField = `${kind}VerificationStatus`;
+        const currentStatus = (profile as any)[statusField];
+        if (status === "approved" && currentStatus === "not_submitted") {
+          // No document was ever submitted; do not approve an empty component.
+          return;
+        }
+        (profile as any)[statusField] = status;
         (profile as any)[`${kind}RejectionReason`] = status === "rejected" ? (reason || "") : "";
         (profile as any)[`${kind}ReviewedAt`] = now;
       };
       component("cnic");
       component("degree");
       component("demoVideo");
-      if (profile.policeVerificationStatus !== "not_required") {
+      if (profile.policeVerificationStatus !== "not_required" && profile.policeVerificationStatus !== "not_submitted") {
         component("police");
       }
 
       profile.verificationStatus = status;
       profile.isVerified = status === "approved";
-      profile.adminApprovalExempt = status === "approved";
-      profile.adminApprovalExemptAt = status === "approved" ? now : undefined;
-      profile.adminApprovalExemptBy = status === "approved" ? req.user?._id : undefined;
-      profile.rejectionReason = status === "rejected" ? (reason || "") : "";
+      // Do NOT set adminApprovalExempt here. That flag bypasses every
+      // eligibility gate (documents, subject, agreement) and is the bulk
+      // verify bypass the audit flagged. Exemption must be granted
+      // explicitly, never as a side effect of a verify decision.
+      profile.rejectionReason = status === "rejected" ? (reason?.trim() || "") : "";
       profile.lastStatusChangeAt = now;
       // See verifyTutor: verification is an administrative state transition,
       // not an edit of legacy application content.
@@ -513,6 +546,10 @@ export const toggleUserStatus = async (req: AuthRequest, res: Response): Promise
 export const getAllBookings = async (req: AuthRequest, res: Response): Promise<void> => {
   const { status, page = "1", limit = "20" } = req.query;
   const filter: Record<string, unknown> = {};
+  // enforceCountryScope has already validated the selected scope. Apply it to
+  // both the count and result queries so country administrators cannot receive
+  // bookings from markets outside their assigned scope.
+  if (req.countryScopeCode) filter.countryCode = req.countryScopeCode;
   if (status) filter.status = status;
 
   const pageNum = Math.max(1, parseInt(page as string) || 1);
@@ -539,12 +576,22 @@ export const updatePaymentStatus = async (
   req: AuthRequest,
   res: Response
 ): Promise<void> => {
-  const { paymentStatus, paymentNote, payoutStatus, payoutNote, payoutSettlementReference, payoutSettlementMethod, payoutEvidenceReference } = req.body;
+  const { paymentStatus, paymentNote, paymentEvidenceReference, payoutStatus, payoutNote, payoutSettlementReference, payoutSettlementMethod, payoutEvidenceReference } = req.body;
 
   // A manual admin status change cannot substitute for money returned by a gateway.
   if (["refunded", "partially_refunded"].includes(paymentStatus)) {
     res.status(409).json({ success: false, code: "PROVIDER_REFUND_REQUIRED", message: "Refund settlement must be confirmed by the payment provider before changing booking payment status." });
     return;
+  }
+
+  // Confirming payment requires evidence that funds were actually received
+  // (gateway transaction reference, provider receipt, ...). A single admin
+  // cannot move a booking to "confirmed" on their own word alone.
+  if (paymentStatus === "confirmed") {
+    if (!paymentEvidenceReference || paymentEvidenceReference.trim().length < 8) {
+      res.status(409).json({ success: false, code: "PAYMENT_EVIDENCE_REQUIRED", message: "Payment confirmation requires a gateway transaction reference or other evidence of funds received (at least 8 characters)." });
+      return;
+    }
   }
 
   // A transfer cannot be declared paid by changing a booking enum. A separate
@@ -608,6 +655,7 @@ export const updatePaymentStatus = async (
   if (paymentStatus !== undefined) booking.paymentStatus = paymentStatus;
   // Keep the original confirmation time when a dispute is later resolved.
   if (paymentStatus === "confirmed" && !booking.paymentConfirmedAt) booking.paymentConfirmedAt = new Date();
+  if (paymentEvidenceReference !== undefined) booking.paymentEvidenceReference = paymentEvidenceReference.trim();
   if (paymentNote !== undefined) booking.paymentNote = paymentNote;
   if (payoutStatus !== undefined) {
     booking.payoutStatus = payoutStatus;
@@ -984,6 +1032,9 @@ export const getPayouts = async (req: AuthRequest, res: Response): Promise<void>
   const filter: Record<string, unknown> = {
     paymentStatus: "confirmed", status: "completed",
   };
+  // enforceCountryScope has already validated the selected scope. Apply it so
+  // country administrators cannot see payouts for bookings outside their market.
+  if (req.countryScopeCode) filter.countryCode = req.countryScopeCode;
 
   if (status && status !== "all") {
     filter.payoutStatus = status === "pending" ? { $in: ["pending", "approved", "processing", "held", "failed"] } : status;
@@ -994,8 +1045,10 @@ export const getPayouts = async (req: AuthRequest, res: Response): Promise<void>
     .populate("tutor", "name email phone city")
     .sort("-createdAt");
 
-  // ── Summary stats across ALL confirmed bookings (ignore status filter for stats) ──
-  const allConfirmed = await Booking.find({ paymentStatus: "confirmed", status: "completed" });
+  // ── Summary stats across confirmed bookings in scope ──
+  const allConfirmedFilter: Record<string, unknown> = { paymentStatus: "confirmed", status: "completed" };
+  if (req.countryScopeCode) allConfirmedFilter.countryCode = req.countryScopeCode;
+  const allConfirmed = await Booking.find(allConfirmedFilter);
   const pendingOnes  = allConfirmed.filter(b => b.payoutStatus !== "paid");
   const paidOnes     = allConfirmed.filter(b => b.payoutStatus === "paid");
 

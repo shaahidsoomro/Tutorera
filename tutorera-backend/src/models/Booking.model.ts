@@ -44,6 +44,7 @@ export interface IBooking extends Document {
   reviewRequestSentAt?: Date;
   paymentStatus: "pending" | "received" | "confirmed" | "failed" | "refunded" | "partially_refunded" | "chargeback" | "disputed";
   paymentConfirmedAt?: Date;
+  paymentEvidenceReference?: string;
   paymentNote?: string;
   payoutStatus: "pending" | "approved" | "processing" | "paid" | "failed" | "held";
   payoutNote?: string;
@@ -122,6 +123,7 @@ const bookingSchema = new Schema<IBooking>(
       default: "pending",
     },
     paymentNote: { type: String, default: "" },
+    paymentEvidenceReference: { type: String, trim: true },
     paymentConfirmedAt: { type: Date, index: true },
     payoutStatus: {
       type: String,
