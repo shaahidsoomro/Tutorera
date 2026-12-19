@@ -1,0 +1,1342 @@
+
+Running 66 tests using 1 worker
+
+
+[1/66] [chromium] › e2e\admin-control-tower.spec.ts:280:1 › Control Tower renders operational pulses, pipelines, and action triage
+  1) [chromium] › e2e\admin-control-tower.spec.ts:280:1 › Control Tower renders operational pulses, pipelines, and action triage 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Marketplace Command Center' })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('heading', { name: 'Marketplace Command Center' }) with timeout 5000ms
+      - waiting for getByRole('heading', { name: 'Marketplace Command Center' })
+
+
+      282 |
+      283 |   // Header and Control Tower
+    > 284 |   await expect(page.getByRole("heading", { name: "Marketplace Command Center" })).toBeVisible();
+          |                                                                                   ^
+      285 |
+      286 |   // Pulse Cards
+      287 |   await expect(page.getByText("Verification Backlog")).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\admin-control-tower.spec.ts:284:83
+
+    Error Context: test-results\e2e-admin-control-tower-Co-a67c8-pipelines-and-action-triage-chromium\error-context.md
+
+
+
+[2/66] [chromium] › e2e\admin-control-tower.spec.ts:300:1 › Navigation to Parents Directory works end-to-end
+  2) [chromium] › e2e\admin-control-tower.spec.ts:300:1 › Navigation to Parents Directory works end-to-end 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Parents & Guardians Directory' })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('heading', { name: 'Parents & Guardians Directory' }) with timeout 5000ms
+      - waiting for getByRole('heading', { name: 'Parents & Guardians Directory' })
+
+
+      301 |   await page.goto("/admin/parents");
+      302 |
+    > 303 |   await expect(page.getByRole("heading", { name: "Parents & Guardians Directory" })).toBeVisible();
+          |                                                                                      ^
+      304 |   await expect(page.getByText("Tariq Mahmood")).toBeVisible();
+      305 |   await expect(page.getByText("Islamabad")).toBeVisible();
+      306 |   await expect(page.getByText("2 Learners")).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\admin-control-tower.spec.ts:303:86
+
+    Error Context: test-results\e2e-admin-control-tower-Na-c20c3--Directory-works-end-to-end-chromium\error-context.md
+
+
+
+[3/66] [chromium] › e2e\admin-control-tower.spec.ts:309:1 › Navigation to Refund Requests works end-to-end with dispute triage modal
+  3) [chromium] › e2e\admin-control-tower.spec.ts:309:1 › Navigation to Refund Requests works end-to-end with dispute triage modal 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Refund & Dispute Resolution' })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('heading', { name: 'Refund & Dispute Resolution' }) with timeout 5000ms
+      - waiting for getByRole('heading', { name: 'Refund & Dispute Resolution' })
+
+
+      310 |   await page.goto("/admin/refund-requests");
+      311 |
+    > 312 |   await expect(page.getByRole("heading", { name: "Refund & Dispute Resolution" })).toBeVisible();
+          |                                                                                    ^
+      313 |   await expect(page.getByText("Hamza Ali")).toBeVisible();
+      314 |   await expect(page.getByRole("table").getByText("PKR 3,500")).toBeVisible();
+      315 |   await expect(page.getByText("Tutor Did Not Show Up")).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\admin-control-tower.spec.ts:312:84
+
+    Error Context: test-results\e2e-admin-control-tower-Na-9b215-d-with-dispute-triage-modal-chromium\error-context.md
+
+
+
+[4/66] [chromium] › e2e\admin-control-tower.spec.ts:324:1 › Onboarding pipeline respects query parameter tab switching
+  4) [chromium] › e2e\admin-control-tower.spec.ts:324:1 › Onboarding pipeline respects query parameter tab switching 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Application & Readiness Pipelines' })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('heading', { name: 'Application & Readiness Pipelines' }) with timeout 5000ms
+      - waiting for getByRole('heading', { name: 'Application & Readiness Pipelines' })
+
+
+      325 |   await page.goto("/admin/onboarding?tab=parents");
+      326 |
+    > 327 |   await expect(page.getByRole("heading", { name: "Application & Readiness Pipelines" })).toBeVisible();
+          |                                                                                          ^
+      328 |   // Ensure Parent tab is active and displays parent onboarding records
+      329 |   await expect(page.getByRole("button", { name: "Parent & Guardian Onboarding" })).toBeVisible();
+      330 | });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\admin-control-tower.spec.ts:327:90
+
+    Error Context: test-results\e2e-admin-control-tower-On-7e6f7-ery-parameter-tab-switching-chromium\error-context.md
+
+
+
+[5/66] [chromium] › e2e\admin-control-tower.spec.ts:332:1 › Action button deep links preserve filter query parameters
+  5) [chromium] › e2e\admin-control-tower.spec.ts:332:1 › Action button deep links preserve filter query parameters 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/admin/applications?status=UNDER_REVIEW
+    Call log:
+      - navigating to "http://127.0.0.1:3100/admin/applications?status=UNDER_REVIEW", waiting until "load"
+
+
+      332 | test("Action button deep links preserve filter query parameters", async ({ page }) => {
+      333 |   // Test Applications with status=UNDER_REVIEW
+    > 334 |   await page.goto("/admin/applications?status=UNDER_REVIEW");
+          |              ^
+      335 |   await expect(page.getByRole("heading", { name: "Tutor applications" })).toBeVisible();
+      336 |
+      337 |   // Test At-Risk Requests with filter=zero_offers
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\admin-control-tower.spec.ts:334:14
+
+    Error Context: test-results\e2e-admin-control-tower-Ac-44289-rve-filter-query-parameters-chromium\error-context.md
+
+
+
+[6/66] [chromium] › e2e\agreement-recovery.spec.ts:4:1 › stale agreement recovery (updated terms)
+  6) [chromium] › e2e\agreement-recovery.spec.ts:4:1 › stale agreement recovery (updated terms) ────
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutor/accept-agreement
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutor/accept-agreement", waiting until "load"
+
+
+      32 |     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      33 |   });
+    > 34 |   await page.goto("/tutor/accept-agreement");
+         |              ^
+      35 |   const signature = page.locator("#electronicSignature");
+      36 |   await expect(signature).toBeVisible();
+      37 |   const checkboxes = page.getByRole("checkbox");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\agreement-recovery.spec.ts:34:14
+
+    Error Context: test-results\e2e-agreement-recovery-sta-76c02-ent-recovery-updated-terms--chromium\error-context.md
+
+
+
+[7/66] [chromium] › e2e\agreement-recovery.spec.ts:4:1 › stale agreement recovery (failed refresh)
+  7) [chromium] › e2e\agreement-recovery.spec.ts:4:1 › stale agreement recovery (failed refresh) ───
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutor/accept-agreement
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutor/accept-agreement", waiting until "load"
+
+
+      32 |     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      33 |   });
+    > 34 |   await page.goto("/tutor/accept-agreement");
+         |              ^
+      35 |   const signature = page.locator("#electronicSignature");
+      36 |   await expect(signature).toBeVisible();
+      37 |   const checkboxes = page.getByRole("checkbox");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\agreement-recovery.spec.ts:34:14
+
+    Error Context: test-results\e2e-agreement-recovery-sta-b7590-nt-recovery-failed-refresh--chromium\error-context.md
+
+
+
+[8/66] [chromium] › e2e\blog-discovery.spec.ts:3:1 › blog hub links to a discoverable topic index
+  8) [chromium] › e2e\blog-discovery.spec.ts:3:1 › blog hub links to a discoverable topic index ────
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/blog
+    Call log:
+      - navigating to "http://127.0.0.1:3100/blog", waiting until "load"
+
+
+      2 |
+      3 | test("blog hub links to a discoverable topic index", async ({ page }) => {
+    > 4 |   await page.goto("/blog");
+        |              ^
+      5 |   await expect(page.getByRole("heading", { name: "Tutoring Insights & Guides" })).toBeVisible();
+      6 |   const link = page.getByRole("link", { name: "Explore guides by subject, curriculum and country" });
+      7 |   await expect(link).toHaveAttribute("href", "/blog/topics");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\blog-discovery.spec.ts:4:14
+
+    Error Context: test-results\e2e-blog-discovery-blog-hu-2e47e--a-discoverable-topic-index-chromium\error-context.md
+
+
+
+[9/66] [chromium] › e2e\blog-discovery.spec.ts:14:1 › blog hub exposes valid CollectionPage JSON-LD
+  9) [chromium] › e2e\blog-discovery.spec.ts:14:1 › blog hub exposes valid CollectionPage JSON-LD ──
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/blog
+    Call log:
+      - navigating to "http://127.0.0.1:3100/blog", waiting until "load"
+
+
+      13 |
+      14 | test("blog hub exposes valid CollectionPage JSON-LD", async ({ page }) => {
+    > 15 |   await page.goto("/blog");
+         |              ^
+      16 |   const schemas = await page.locator('script[type="application/ld+json"]').allTextContents();
+      17 |   const collection = schemas.map(value => JSON.parse(value) as Record<string, unknown>).find(value => value["@type"] === "CollectionPage");
+      18 |   expect(collection).toBeDefined();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\blog-discovery.spec.ts:15:14
+
+    Error Context: test-results\e2e-blog-discovery-blog-hu-eb192-alid-CollectionPage-JSON-LD-chromium\error-context.md
+
+
+
+[10/66] [chromium] › e2e\blog-discovery.spec.ts:22:1 › published static guide has Article and BreadcrumbList JSON-LD
+  10) [chromium] › e2e\blog-discovery.spec.ts:22:1 › published static guide has Article and BreadcrumbList JSON-LD 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/blog/how-to-find-a-trusted-tutor-in-pakistan
+    Call log:
+      - navigating to "http://127.0.0.1:3100/blog/how-to-find-a-trusted-tutor-in-pakistan", waiting until "load"
+
+
+      21 |
+      22 | test("published static guide has Article and BreadcrumbList JSON-LD", async ({ page }) => {
+    > 23 |   await page.goto("/blog/how-to-find-a-trusted-tutor-in-pakistan");
+         |              ^
+      24 |   await expect(page.getByRole("heading", { level: 1 })).toContainText("Trusted Tutor");
+      25 |   const schemas = (await page.locator('script[type="application/ld+json"]').allTextContents())
+      26 |     .map(value => JSON.parse(value) as Record<string, unknown>);
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\blog-discovery.spec.ts:23:14
+
+    Error Context: test-results\e2e-blog-discovery-publish-86b10--and-BreadcrumbList-JSON-LD-chromium\error-context.md
+
+
+
+[11/66] [chromium] › e2e\liquidity.spec.ts:20:1 › analyst filters observed liquidity segments and inspects score detail
+  11) [chromium] › e2e\liquidity.spec.ts:20:1 › analyst filters observed liquidity segments and inspects score detail 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/admin/liquidity
+    Call log:
+      - navigating to "http://127.0.0.1:3100/admin/liquidity", waiting until "load"
+
+
+      19 |
+      20 | test("analyst filters observed liquidity segments and inspects score detail", async ({ page }) => {
+    > 21 |   await page.goto("/admin/liquidity");
+         |              ^
+      22 |   await expect(page.getByRole("heading", { name: "Marketplace liquidity" })).toBeVisible();
+      23 |   await expect(page.getByText("Lahore", { exact: true })).toBeVisible();
+      24 |   await page.getByRole("combobox", { name: "Mode" }).selectOption("in-person");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\liquidity.spec.ts:21:14
+
+    Error Context: test-results\e2e-liquidity-analyst-filt-66a22-s-and-inspects-score-detail-chromium\error-context.md
+
+
+
+[12/66] [chromium] › e2e\liquidity.spec.ts:31:1 › liquidity workspace stays within a mobile viewport
+  12) [chromium] › e2e\liquidity.spec.ts:31:1 › liquidity workspace stays within a mobile viewport ─
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/admin/liquidity
+    Call log:
+      - navigating to "http://127.0.0.1:3100/admin/liquidity", waiting until "load"
+
+
+      31 | test("liquidity workspace stays within a mobile viewport", async ({ page }) => {
+      32 |   await page.setViewportSize({ width: 390, height: 844 });
+    > 33 |   await page.goto("/admin/liquidity");
+         |              ^
+      34 |   await expect(page.getByRole("heading", { name: "Marketplace liquidity" })).toBeVisible();
+      35 |   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      36 | });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\liquidity.spec.ts:33:14
+
+    Error Context: test-results\e2e-liquidity-liquidity-wo-5ac14-ys-within-a-mobile-viewport-chromium\error-context.md
+
+
+
+[13/66] [chromium] › e2e\login.spec.ts:13:3 › Single Login Page (/login) › renders single login page with brand, form fields, toggle pass, and links
+  13) [chromium] › e2e\login.spec.ts:13:3 › Single Login Page (/login) › renders single login page with brand, form fields, toggle pass, and links 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/login
+    Call log:
+      - navigating to "http://127.0.0.1:3100/login", waiting until "load"
+
+
+      12 |
+      13 |   test("renders single login page with brand, form fields, toggle pass, and links", async ({ page }) => {
+    > 14 |     await page.goto("/login");
+         |                ^
+      15 |
+      16 |     await expect(page.getByRole("heading", { name: /welcome back to tutorera/i })).toBeVisible();
+      17 |     await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\login.spec.ts:14:16
+
+    Error Context: test-results\e2e-login-Single-Login-Pag-c6869-ields-toggle-pass-and-links-chromium\error-context.md
+
+
+
+[14/66] [chromium] › e2e\login.spec.ts:39:3 › Single Login Page (/login) › displays password reset success message when ?reset=success is present
+  14) [chromium] › e2e\login.spec.ts:39:3 › Single Login Page (/login) › displays password reset success message when ?reset=success is present 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/login?reset=success
+    Call log:
+      - navigating to "http://127.0.0.1:3100/login?reset=success", waiting until "load"
+
+
+      38 |
+      39 |   test("displays password reset success message when ?reset=success is present", async ({ page }) => {
+    > 40 |     await page.goto("/login?reset=success");
+         |                ^
+      41 |
+      42 |     const statusNotice = page.getByRole("status");
+      43 |     await expect(statusNotice).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\login.spec.ts:40:16
+
+    Error Context: test-results\e2e-login-Single-Login-Pag-2e85c-en-reset-success-is-present-chromium\error-context.md
+
+
+
+[15/66] [chromium] › e2e\login.spec.ts:47:3 › Single Login Page (/login) › displays session expired notice when ?session=expired is present
+  15) [chromium] › e2e\login.spec.ts:47:3 › Single Login Page (/login) › displays session expired notice when ?session=expired is present 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/login?session=expired
+    Call log:
+      - navigating to "http://127.0.0.1:3100/login?session=expired", waiting until "load"
+
+
+      46 |
+      47 |   test("displays session expired notice when ?session=expired is present", async ({ page }) => {
+    > 48 |     await page.goto("/login?session=expired");
+         |                ^
+      49 |
+      50 |     const statusNotice = page.getByRole("status");
+      51 |     await expect(statusNotice).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\login.spec.ts:48:16
+
+    Error Context: test-results\e2e-login-Single-Login-Pag-6ee2e--session-expired-is-present-chromium\error-context.md
+
+
+
+[16/66] [chromium] › e2e\login.spec.ts:55:3 › Single Login Page (/login) › displays error message on invalid email or password
+  16) [chromium] › e2e\login.spec.ts:55:3 › Single Login Page (/login) › displays error message on invalid email or password 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/login
+    Call log:
+      - navigating to "http://127.0.0.1:3100/login", waiting until "load"
+
+
+      67 |     });
+      68 |
+    > 69 |     await page.goto("/login");
+         |                ^
+      70 |
+      71 |     await page.getByPlaceholder("you@example.com").fill("wrong@example.com");
+      72 |     await page.getByPlaceholder("••••••••").fill("wrongpass123");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\login.spec.ts:69:16
+
+    Error Context: test-results\e2e-login-Single-Login-Pag-94ae8-n-invalid-email-or-password-chromium\error-context.md
+
+
+
+[17/66] [chromium] › e2e\login.spec.ts:80:3 › Single Login Page (/login) › submits valid credentials and redirects standard user to /dashboard
+  17) [chromium] › e2e\login.spec.ts:80:3 › Single Login Page (/login) › submits valid credentials and redirects standard user to /dashboard 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/login
+    Call log:
+      - navigating to "http://127.0.0.1:3100/login", waiting until "load"
+
+
+      123 |     });
+      124 |
+    > 125 |     await page.goto("/login");
+          |                ^
+      126 |
+      127 |     await page.getByPlaceholder("you@example.com").fill("alice@example.com");
+      128 |     await page.getByPlaceholder("••••••••").fill("secret123");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\login.spec.ts:125:16
+
+    Error Context: test-results\e2e-login-Single-Login-Pag-5dafa--standard-user-to-dashboard-chromium\error-context.md
+
+
+
+[18/66] [chromium] › e2e\login.spec.ts:135:3 › Single Login Page (/login) › honors safe ?redirect=/privacy-center after login
+  18) [chromium] › e2e\login.spec.ts:135:3 › Single Login Page (/login) › honors safe ?redirect=/privacy-center after login 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/login?redirect=/privacy-center
+    Call log:
+      - navigating to "http://127.0.0.1:3100/login?redirect=/privacy-center", waiting until "load"
+
+
+      178 |     });
+      179 |
+    > 180 |     await page.goto("/login?redirect=/privacy-center");
+          |                ^
+      181 |
+      182 |     // Sign up link should preserve redirect
+      183 |     const signUpLink = page.getByRole("link", { name: /sign up/i });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\login.spec.ts:180:16
+
+    Error Context: test-results\e2e-login-Single-Login-Pag-a8c22--privacy-center-after-login-chromium\error-context.md
+
+
+
+[19/66] [chromium] › e2e\login.spec.ts:194:3 › Single Login Page (/login) › submits admin credentials and redirects to /admin
+  19) [chromium] › e2e\login.spec.ts:194:3 › Single Login Page (/login) › submits admin credentials and redirects to /admin 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/login
+    Call log:
+      - navigating to "http://127.0.0.1:3100/login", waiting until "load"
+
+
+      239 |     });
+      240 |
+    > 241 |     await page.goto("/login");
+          |                ^
+      242 |
+      243 |     await page.getByPlaceholder("you@example.com").fill("admin@example.com");
+      244 |     await page.getByPlaceholder("••••••••").fill("supersecret123");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\login.spec.ts:241:16
+
+    Error Context: test-results\e2e-login-Single-Login-Pag-5e470-ials-and-redirects-to-admin-chromium\error-context.md
+
+
+
+[20/66] [chromium] › e2e\login.spec.ts:251:3 › Single Login Page (/login) › redirects already authenticated user to /dashboard automatically
+  20) [chromium] › e2e\login.spec.ts:251:3 › Single Login Page (/login) › redirects already authenticated user to /dashboard automatically 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/login
+    Call log:
+      - navigating to "http://127.0.0.1:3100/login", waiting until "load"
+
+
+      280 |     });
+      281 |
+    > 282 |     await page.goto("/login");
+          |                ^
+      283 |
+      284 |     await page.waitForURL("**/dashboard", { timeout: 10_000 });
+      285 |     expect(page.url()).toContain("/dashboard");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\login.spec.ts:282:16
+
+    Error Context: test-results\e2e-login-Single-Login-Pag-a86bb--to-dashboard-automatically-chromium\error-context.md
+
+
+
+[21/66] [chromium] › e2e\matching.spec.ts:234:1 › Smart Tutor Matching renders redesigned UI, telemetry, simulator, and calibration tabs
+  21) [chromium] › e2e\matching.spec.ts:234:1 › Smart Tutor Matching renders redesigned UI, telemetry, simulator, and calibration tabs 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/admin/matching
+    Call log:
+      - navigating to "http://127.0.0.1:3100/admin/matching", waiting until "load"
+
+
+      233 |
+      234 | test("Smart Tutor Matching renders redesigned UI, telemetry, simulator, and calibration tabs", async ({ page }) => {
+    > 235 |   await page.goto("/admin/matching");
+          |              ^
+      236 |
+      237 |   // 1. Header & Live Telemetry Pool
+      238 |   await expect(page.getByRole("heading", { name: "Smart Tutor Matching Engine" })).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\matching.spec.ts:235:14
+
+    Error Context: test-results\e2e-matching-Smart-Tutor-M-51796-ulator-and-calibration-tabs-chromium\error-context.md
+
+
+
+[22/66] [chromium] › e2e\payout-report.spec.ts:65:1 › verified tutor downloads a date-filtered payout PDF
+  22) [chromium] › e2e\payout-report.spec.ts:65:1 › verified tutor downloads a date-filtered payout PDF 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/earnings
+    Call log:
+      - navigating to "http://127.0.0.1:3100/earnings", waiting until "load"
+
+
+      65 | test("verified tutor downloads a date-filtered payout PDF", async ({ page }) => {
+      66 |   await authenticate(page, { _id: "tutor-1", name: "Test Tutor", email: "tutor@example.com", role: "tutor", isVerified: true, isApproved: true, plan: "free" });
+    > 67 |   await page.goto("/earnings");
+         |              ^
+      68 |   const button = page.getByRole("button", { name: "Download payout PDF" });
+      69 |   await expect(button).toBeVisible();
+      70 |   const downloadPromise = page.waitForEvent("download");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\payout-report.spec.ts:67:14
+
+    Error Context: test-results\e2e-payout-report-verified-40aae--a-date-filtered-payout-PDF-chromium\error-context.md
+
+
+
+[23/66] [chromium] › e2e\payout-report.spec.ts:77:1 › tutor sees a truthful payout timeline and can request settlement
+  23) [chromium] › e2e\payout-report.spec.ts:77:1 › tutor sees a truthful payout timeline and can request settlement 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/earnings
+    Call log:
+      - navigating to "http://127.0.0.1:3100/earnings", waiting until "load"
+
+
+      77 | test("tutor sees a truthful payout timeline and can request settlement", async ({ page }) => {
+      78 |   await authenticate(page, { _id: "tutor-1", name: "Test Tutor", email: "tutor@example.com", role: "tutor", isVerified: true, isApproved: true, plan: "free" });
+    > 79 |   await page.goto("/earnings");
+         |              ^
+      80 |   await expect(page.getByRole("heading", { name: "Payout tracking" })).toBeVisible();
+      81 |   await expect(page.getByRole("list", { name: "Payout timeline for Mathematics" })).toContainText("Eligible");
+      82 |   await expect(page.getByRole("list", { name: "Payout timeline for Mathematics" })).toContainText("Not reached");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\payout-report.spec.ts:79:14
+
+    Error Context: test-results\e2e-payout-report-tutor-se-f6c42--and-can-request-settlement-chromium\error-context.md
+
+
+
+[24/66] [chromium] › e2e\payout-report.spec.ts:86:1 › finance admin downloads a selected tutor payout PDF
+  24) [chromium] › e2e\payout-report.spec.ts:86:1 › finance admin downloads a selected tutor payout PDF 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/admin/payouts
+    Call log:
+      - navigating to "http://127.0.0.1:3100/admin/payouts", waiting until "load"
+
+
+      86 | test("finance admin downloads a selected tutor payout PDF", async ({ page }) => {
+      87 |   await authenticate(page, { _id: "finance-1", name: "Finance Admin", email: "finance@example.com", role: "admin", adminRole: "finance", isVerified: true, isApproved: true, plan: "free" });
+    > 88 |   await page.goto("/admin/payouts");
+         |              ^
+      89 |   await page.getByRole("button", { name: /Paid/ }).click();
+      90 |   const button = page.getByRole("button", { name: "Statement PDF" }).first();
+      91 |   await expect(button).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\payout-report.spec.ts:88:14
+
+    Error Context: test-results\e2e-payout-report-finance--07df9-a-selected-tutor-payout-PDF-chromium\error-context.md
+
+
+
+[25/66] [chromium] › e2e\payout-report.spec.ts:98:1 › analytics-only admin is not shown payout controls
+  25) [chromium] › e2e\payout-report.spec.ts:98:1 › analytics-only admin is not shown payout controls 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/admin/tutors
+    Call log:
+      - navigating to "http://127.0.0.1:3100/admin/tutors", waiting until "load"
+
+
+       98 | test("analytics-only admin is not shown payout controls", async ({ page }) => {
+       99 |   await authenticate(page, { _id: "analyst-1", name: "Analyst", email: "analyst@example.com", role: "admin", adminRole: "analyst", isVerified: true, isApproved: true, plan: "free" });
+    > 100 |   await page.goto("/admin/tutors");
+          |              ^
+      101 |   await page.getByRole("button", { name: /Tutor 360/ }).click();
+      102 |   await expect(page.getByRole("button", { name: "Download payout PDF" })).toHaveCount(0);
+      103 | });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\payout-report.spec.ts:100:14
+
+    Error Context: test-results\e2e-payout-report-analytic-7a6d7-s-not-shown-payout-controls-chromium\error-context.md
+
+
+
+[26/66] [chromium] › e2e\payout-report.spec.ts:105:1 › invalid tutor date range is rejected before an API request
+  26) [chromium] › e2e\payout-report.spec.ts:105:1 › invalid tutor date range is rejected before an API request 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/earnings
+    Call log:
+      - navigating to "http://127.0.0.1:3100/earnings", waiting until "load"
+
+
+      110 |     { onPdfRequest: () => { pdfRequests += 1; } },
+      111 |   );
+    > 112 |   await page.goto("/earnings");
+          |              ^
+      113 |   await page.getByLabel("From").fill("2026-09-08");
+      114 |   await page.getByRole("textbox", { name: "To", exact: true }).fill("2026-09-01");
+      115 |   await page.getByRole("button", { name: "Download payout PDF" }).click();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\payout-report.spec.ts:112:14
+
+    Error Context: test-results\e2e-payout-report-invalid--5144d-ected-before-an-API-request-chromium\error-context.md
+
+
+
+[27/66] [chromium] › e2e\payout-report.spec.ts:120:1 › failed tutor report can be retried without a frozen control
+  27) [chromium] › e2e\payout-report.spec.ts:120:1 › failed tutor report can be retried without a frozen control 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/earnings
+    Call log:
+      - navigating to "http://127.0.0.1:3100/earnings", waiting until "load"
+
+
+      124 |     { pdfFailure: true },
+      125 |   );
+    > 126 |   await page.goto("/earnings");
+          |              ^
+      127 |   const button = page.getByRole("button", { name: "Download payout PDF" });
+      128 |   await button.click();
+      129 |   await expect(page.getByText("Statement service is temporarily unavailable.")).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\payout-report.spec.ts:126:14
+
+    Error Context: test-results\e2e-payout-report-failed-t-d34b5-ed-without-a-frozen-control-chromium\error-context.md
+
+
+
+[28/66] [chromium] › e2e\payout-report.spec.ts:134:1 › tutor payout controls remain usable on a mobile viewport
+  28) [chromium] › e2e\payout-report.spec.ts:134:1 › tutor payout controls remain usable on a mobile viewport 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/earnings
+    Call log:
+      - navigating to "http://127.0.0.1:3100/earnings", waiting until "load"
+
+
+      135 |   await page.setViewportSize({ width: 390, height: 844 });
+      136 |   await authenticate(page, { _id: "tutor-1", name: "Test Tutor", email: "tutor@example.com", role: "tutor", isVerified: true, isApproved: true, plan: "free" });
+    > 137 |   await page.goto("/earnings");
+          |              ^
+      138 |   const button = page.getByRole("button", { name: "Download payout PDF" });
+      139 |   await expect(button).toBeVisible();
+      140 |   const box = await button.boundingBox();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\payout-report.spec.ts:137:14
+
+    Error Context: test-results\e2e-payout-report-tutor-pa-816da-usable-on-a-mobile-viewport-chromium\error-context.md
+
+
+
+[29/66] [chromium] › e2e\qualification-review.spec.ts:3:1 › admin reviews a specific qualification with a mandatory rejection reason
+  29) [chromium] › e2e\qualification-review.spec.ts:3:1 › admin reviews a specific qualification with a mandatory rejection reason 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/admin/applications/profile-1
+    Call log:
+      - navigating to "http://127.0.0.1:3100/admin/applications/profile-1", waiting until "load"
+
+
+      34 |     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      35 |   });
+    > 36 |   await page.goto("/admin/applications/profile-1");
+         |              ^
+      37 |   const card = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Qualification 2: MSc Biology" }) });
+      38 |   await expect(card).toBeVisible();
+      39 |   await card.getByRole("button", { name: "Reject qualification" }).click();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\qualification-review.spec.ts:36:14
+
+    Error Context: test-results\e2e-qualification-review-a-0f901--mandatory-rejection-reason-chromium\error-context.md
+
+
+
+[30/66] [chromium] › e2e\qualification-review.spec.ts:61:1 › tutor sees qualification feedback and refreshed decisions without admin controls
+  30) [chromium] › e2e\qualification-review.spec.ts:61:1 › tutor sees qualification feedback and refreshed decisions without admin controls 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutor/application-status
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutor/application-status", waiting until "load"
+
+
+      81 |     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      82 |   });
+    > 83 |   await page.goto("/tutor/application-status");
+         |              ^
+      84 |   const card = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Qualification 1: BSc Biology" }) });
+      85 |   await expect(card).toContainText("Upload all transcript pages.");
+      86 |   await expect(card.getByRole("link", { name: "Update education and documents" })).toHaveAttribute("href", "/onboarding/tutor?step=2");
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\qualification-review.spec.ts:83:14
+
+    Error Context: test-results\e2e-qualification-review-t-a6ba5-ions-without-admin-controls-chromium\error-context.md
+
+
+
+[31/66] [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: / — title has TUTORERA exactly once
+  31) [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: / — title has TUTORERA exactly once ───────────
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/
+    Call log:
+      - navigating to "http://127.0.0.1:3100/", waiting until "load"
+
+
+      10 | for (const { url } of pages) {
+      11 |   test(`SEO: ${url} — title has TUTORERA exactly once`, async ({ page }) => {
+    > 12 |     await page.goto(url);
+         |                ^
+      13 |     const title = await page.title();
+      14 |     const count = (title.match(/TUTORERA/g) || []).length;
+      15 |     expect(count, `title "${title}" should contain TUTORERA exactly once`).toBe(1);
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:12:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-—-title-has-TUTORERA-exactly-once-chromium\error-context.md
+
+
+
+[32/66] [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: / — canonical is self-referencing
+  32) [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: / — canonical is self-referencing ─────────────
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/
+    Call log:
+      - navigating to "http://127.0.0.1:3100/", waiting until "load"
+
+
+      17 |
+      18 |   test(`SEO: ${url} — canonical is self-referencing`, async ({ page }) => {
+    > 19 |     await page.goto(url);
+         |                ^
+      20 |     const canonicalHref = await page.$eval('link[rel="canonical"]', (el) => el.getAttribute('href')).catch(() => null);
+      21 |     expect(canonicalHref).not.toBeNull();
+      22 |     expect(canonicalHref).toContain(url === '/' ? '/' : url);
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:19:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-—-canonical-is-self-referencing-chromium\error-context.md
+
+
+
+[33/66] [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: / — og:url matches page
+  33) [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: / — og:url matches page ───────────────────────
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/
+    Call log:
+      - navigating to "http://127.0.0.1:3100/", waiting until "load"
+
+
+      24 |
+      25 |   test(`SEO: ${url} — og:url matches page`, async ({ page }) => {
+    > 26 |     await page.goto(url);
+         |                ^
+      27 |     const ogUrl = await page.$eval('meta[property="og:url"]', (el) => el.getAttribute('content')).catch(() => null);
+      28 |     if (ogUrl) expect(ogUrl).toContain(url === '/' ? 'tutorera.ac.pk' : url);
+      29 |   });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:26:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-—-og-url-matches-page-chromium\error-context.md
+
+
+
+[34/66] [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors — title has TUTORERA exactly once
+  34) [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors — title has TUTORERA exactly once ─────
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutors
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutors", waiting until "load"
+
+
+      10 | for (const { url } of pages) {
+      11 |   test(`SEO: ${url} — title has TUTORERA exactly once`, async ({ page }) => {
+    > 12 |     await page.goto(url);
+         |                ^
+      13 |     const title = await page.title();
+      14 |     const count = (title.match(/TUTORERA/g) || []).length;
+      15 |     expect(count, `title "${title}" should contain TUTORERA exactly once`).toBe(1);
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:12:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-tutors-—-title-has-TUTORERA-exactly-once-chromium\error-context.md
+
+
+
+[35/66] [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: /tutors — canonical is self-referencing
+  35) [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: /tutors — canonical is self-referencing ───────
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutors
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutors", waiting until "load"
+
+
+      17 |
+      18 |   test(`SEO: ${url} — canonical is self-referencing`, async ({ page }) => {
+    > 19 |     await page.goto(url);
+         |                ^
+      20 |     const canonicalHref = await page.$eval('link[rel="canonical"]', (el) => el.getAttribute('href')).catch(() => null);
+      21 |     expect(canonicalHref).not.toBeNull();
+      22 |     expect(canonicalHref).toContain(url === '/' ? '/' : url);
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:19:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-tutors-—-canonical-is-self-referencing-chromium\error-context.md
+
+
+
+[36/66] [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: /tutors — og:url matches page
+  36) [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: /tutors — og:url matches page ─────────────────
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutors
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutors", waiting until "load"
+
+
+      24 |
+      25 |   test(`SEO: ${url} — og:url matches page`, async ({ page }) => {
+    > 26 |     await page.goto(url);
+         |                ^
+      27 |     const ogUrl = await page.$eval('meta[property="og:url"]', (el) => el.getAttribute('content')).catch(() => null);
+      28 |     if (ogUrl) expect(ogUrl).toContain(url === '/' ? 'tutorera.ac.pk' : url);
+      29 |   });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:26:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-tutors-—-og-url-matches-page-chromium\error-context.md
+
+
+
+[37/66] [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors/subject/mathematics — title has TUTORERA exactly once
+  37) [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors/subject/mathematics — title has TUTORERA exactly once 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutors/subject/mathematics
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutors/subject/mathematics", waiting until "load"
+
+
+      10 | for (const { url } of pages) {
+      11 |   test(`SEO: ${url} — title has TUTORERA exactly once`, async ({ page }) => {
+    > 12 |     await page.goto(url);
+         |                ^
+      13 |     const title = await page.title();
+      14 |     const count = (title.match(/TUTORERA/g) || []).length;
+      15 |     expect(count, `title "${title}" should contain TUTORERA exactly once`).toBe(1);
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:12:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-tutors-s-5b43a-e-has-TUTORERA-exactly-once-chromium\error-context.md
+
+
+
+[38/66] [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: /tutors/subject/mathematics — canonical is self-referencing
+  38) [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: /tutors/subject/mathematics — canonical is self-referencing 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutors/subject/mathematics
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutors/subject/mathematics", waiting until "load"
+
+
+      17 |
+      18 |   test(`SEO: ${url} — canonical is self-referencing`, async ({ page }) => {
+    > 19 |     await page.goto(url);
+         |                ^
+      20 |     const canonicalHref = await page.$eval('link[rel="canonical"]', (el) => el.getAttribute('href')).catch(() => null);
+      21 |     expect(canonicalHref).not.toBeNull();
+      22 |     expect(canonicalHref).toContain(url === '/' ? '/' : url);
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:19:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-tutors-s-610f6-nonical-is-self-referencing-chromium\error-context.md
+
+
+
+[39/66] [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: /tutors/subject/mathematics — og:url matches page
+  39) [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: /tutors/subject/mathematics — og:url matches page 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutors/subject/mathematics
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutors/subject/mathematics", waiting until "load"
+
+
+      24 |
+      25 |   test(`SEO: ${url} — og:url matches page`, async ({ page }) => {
+    > 26 |     await page.goto(url);
+         |                ^
+      27 |     const ogUrl = await page.$eval('meta[property="og:url"]', (el) => el.getAttribute('content')).catch(() => null);
+      28 |     if (ogUrl) expect(ogUrl).toContain(url === '/' ? 'tutorera.ac.pk' : url);
+      29 |   });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:26:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-tutors-s-b481c-atics-—-og-url-matches-page-chromium\error-context.md
+
+
+
+[40/66] [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors/city/dubai — title has TUTORERA exactly once
+  40) [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors/city/dubai — title has TUTORERA exactly once 
+
+    Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3100/tutors/city/dubai
+    Call log:
+      - navigating to "http://127.0.0.1:3100/tutors/city/dubai", waiting until "load"
+
+
+      10 | for (const { url } of pages) {
+      11 |   test(`SEO: ${url} — title has TUTORERA exactly once`, async ({ page }) => {
+    > 12 |     await page.goto(url);
+         |                ^
+      13 |     const title = await page.title();
+      14 |     const count = (title.match(/TUTORERA/g) || []).length;
+      15 |     expect(count, `title "${title}" should contain TUTORERA exactly once`).toBe(1);
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:12:16
+
+    Error Context: test-results\e2e-seo-audit-SEO-tutors-c-161b6-e-has-TUTORERA-exactly-once-chromium\error-context.md
+
+
+
+[41/66] [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: /tutors/city/dubai — canonical is self-referencing
+[42/66] [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: /tutors/city/dubai — og:url matches page
+[43/66] [chromium] › e2e\seo-audit.spec.ts:32:1 › SEO: zero-tutor page has noindex
+  41) [chromium] › e2e\seo-audit.spec.ts:32:1 › SEO: zero-tutor page has noindex ───────────────────
+
+    Error: expect(received).toContain(expected) // indexOf
+
+    Expected value: "noindex"
+    Received array: ["noindex, follow", "index, follow"]
+
+      33 |   await page.goto('/tutors/subject/toefl');
+      34 |   const robots = await page.$eval('meta[name="robots"]', (el) => el.getAttribute('content')).catch(() => 'index');
+    > 35 |   expect(['noindex, follow', 'index, follow']).toContain(robots);
+         |                                                ^
+      36 | });
+      37 |
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\seo-audit.spec.ts:35:48
+
+    Error Context: test-results\e2e-seo-audit-SEO-zero-tutor-page-has-noindex-chromium\error-context.md
+
+
+
+[44/66] [chromium] › e2e\subject-catalogue.spec.ts:3:1 › reference subjects have reachable pages and a prefilled student request
+  42) [chromium] › e2e\subject-catalogue.spec.ts:3:1 › reference subjects have reachable pages and a prefilled student request 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  locator('a[href^="/subjects/"]')
+    Expected: 23
+    Received: 0
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveCount" locator('a[href^="/subjects/"]') with timeout 5000ms
+      - waiting for locator('a[href^="/subjects/"]')
+        13 × locator resolved to 0 elements
+           - unexpected value "0"
+
+
+       5 |   await page.goto("/subjects", { waitUntil: "domcontentloaded" });
+       6 |   const links = page.locator('a[href^="/subjects/"]');
+    >  7 |   await expect(links).toHaveCount(23);
+         |                       ^
+       8 |   const hrefs = await links.evaluateAll((elements) => elements.map((element) => element.getAttribute("href")!));
+       9 |   expect(new Set(hrefs).size).toBe(23);
+      10 |   for (let offset = 0; offset < hrefs.length; offset += 5) {
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\subject-catalogue.spec.ts:7:23
+
+    Error Context: test-results\e2e-subject-catalogue-refe-6ba60-a-prefilled-student-request-chromium\error-context.md
+
+
+
+[45/66] [chromium] › e2e\subject-catalogue.spec.ts:20:1 › subject page remains usable on a narrow screen and invalid slugs return 404
+  43) [chromium] › e2e\subject-catalogue.spec.ts:20:1 › subject page remains usable on a narrow screen and invalid slugs return 404 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('heading', { level: 1 })
+    Expected: "Quran & Arabic tutoring"
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" getByRole('heading', { level: 1 }) with timeout 5000ms
+      - waiting for getByRole('heading', { level: 1 })
+        - waiting for "http://127.0.0.1:3100/subjects/quran-arabic" navigation to finish...
+        - navigated to "http://127.0.0.1:3100/subjects/quran-arabic"
+        - waiting for "http://127.0.0.1:3100/subjects/quran-arabic" navigation to finish...
+
+
+      22 |   await page.setViewportSize({ width: 320, height: 700 });
+      23 |   await page.goto("/subjects/quran-arabic", { waitUntil: "domcontentloaded" });
+    > 24 |   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Quran & Arabic tutoring");
+         |                                                         ^
+      25 |   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      26 |   expect((await request.get("/subjects/unknown-subject-fixture")).status()).toBe(404);
+      27 | });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\subject-catalogue.spec.ts:24:57
+
+    Error Context: test-results\e2e-subject-catalogue-subj-4ff60-nd-invalid-slugs-return-404-chromium\error-context.md
+
+
+
+[46/66] [chromium] › e2e\tutor-opportunities.spec.ts:17:1 › tutor can rank and filter anonymized teaching opportunities
+  44) [chromium] › e2e\tutor-opportunities.spec.ts:17:1 › tutor can rank and filter anonymized teaching opportunities 
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: getByRole('region', { name: 'Ranked teaching opportunities' }).locator('article').first()
+    Expected substring: "Lahore"
+    Received string:    "#1Tutoringin-person · online94/100Open requests8Eligible tutors2Offers per request2Observed rateMathematics 2,500Based on 18 marketplace observations.View matching requests "
+    Timeout: 5000ms
+
+    Call log:
+      - Expect "toContainText" getByRole('region', { name: 'Ranked teaching opportunities' }).locator('article').first() with timeout 5000ms
+      - waiting for getByRole('region', { name: 'Ranked teaching opportunities' }).locator('article').first()
+        13 × locator resolved to <article>…</article>
+           - unexpected value "#1Tutoringin-person · online94/100Open requests8Eligible tutors2Offers per request2Observed rateMathematics 2,500Based on 18 marketplace observations.View matching requests "
+
+
+      20 |   await expect(page.getByRole("heading", { name: "Mathematics" })).toBeVisible();
+      21 |   const cards = page.getByRole("region", { name: "Ranked teaching opportunities" }).locator("article");
+    > 22 |   await expect(cards.first()).toContainText("Lahore");
+         |                               ^
+      23 |   await page.getByPlaceholder("Search city or subject").fill("Physics");
+      24 |   await expect(page.getByRole("heading", { name: "Mathematics" })).toHaveCount(0);
+      25 |   await expect(page.getByRole("heading", { name: "Physics" })).toBeVisible();
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\tutor-opportunities.spec.ts:22:31
+
+    Error Context: test-results\e2e-tutor-opportunities-tu-2841e-ized-teaching-opportunities-chromium\error-context.md
+
+
+
+[47/66] [chromium] › e2e\tutor-opportunities.spec.ts:28:1 › opportunity workspace remains usable on mobile
+  45) [chromium] › e2e\tutor-opportunities.spec.ts:28:1 › opportunity workspace remains usable on mobile 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('button', { name: 'Refresh' })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByRole('button', { name: 'Refresh' }) with timeout 5000ms
+      - waiting for getByRole('button', { name: 'Refresh' })
+
+
+      30 |   await page.goto("/opportunities");
+      31 |   const refresh = page.getByRole("button", { name: "Refresh" });
+    > 32 |   await expect(refresh).toBeVisible();
+         |                         ^
+      33 |   const box = await refresh.boundingBox();
+      34 |   expect((box?.x || 0) + (box?.width || 0)).toBeLessThanOrEqual(390);
+      35 | });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\e2e\tutor-opportunities.spec.ts:32:25
+
+    Error Context: test-results\e2e-tutor-opportunities-op-6385d-ce-remains-usable-on-mobile-chromium\error-context.md
+
+
+
+[48/66] [chromium] › tests\e2e\login-validation.spec.ts:10:3 › Login Page - Form Validation › email validation - invalid format feedback
+[49/66] [chromium] › tests\e2e\login-validation.spec.ts:22:3 › Login Page - Form Validation › email validation - empty field shows error
+[50/66] [chromium] › tests\e2e\login-validation.spec.ts:35:3 › Login Page - Form Validation › password field - real-time validation
+[51/66] [chromium] › tests\e2e\login-validation.spec.ts:53:3 › Login Page - Form Validation › password visibility toggle
+  46) [chromium] › tests\e2e\login-validation.spec.ts:53:3 › Login Page - Form Validation › password visibility toggle 
+
+    Error: locator.click: Unexpected token "/" while parsing css selector "button:has-text(/Show|Hide|Eye/)". Did you mean to CSS.escape it?
+    Call log:
+      - waiting for button:has-text(/Show|Hide|Eye/)
+
+
+      59 |     
+      60 |     // Click toggle
+    > 61 |     await toggleButton.click();
+         |                        ^
+      62 |     
+      63 |     // Should change to text type
+      64 |     const newType = await passwordInput.getAttribute('type');
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\login-validation.spec.ts:61:24
+
+    Error Context: test-results\tests-e2e-login-validation-80a0b--password-visibility-toggle-chromium\error-context.md
+
+
+
+[52/66] [chromium] › tests\e2e\login-validation.spec.ts:68:3 › Login Page - Form Validation › server error display
+  47) [chromium] › tests\e2e\login-validation.spec.ts:68:3 › Login Page - Form Validation › server error display 
+
+    Error: locator.click: Error: strict mode violation: locator('button:has-text("Sign in")') resolved to 2 elements:
+        1) <button type="button">…</button> aka getByRole('button', { name: 'Sign in as account with Google' })
+        2) <button type="submit">Sign in</button> aka getByRole('button', { name: 'Sign in', exact: true })
+
+    Call log:
+      - waiting for locator('button:has-text("Sign in")')
+
+
+      73 |     // Submit form
+      74 |     const submitButton = page.locator('button:has-text("Sign in")');
+    > 75 |     await submitButton.click();
+         |                        ^
+      76 |     
+      77 |     // Loading overlay should appear during submission
+      78 |     const loadingOverlay = page.locator('text=/Signing|Loading/i');
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\login-validation.spec.ts:75:24
+
+    Error Context: test-results\tests-e2e-login-validation-3cbbe-dation-server-error-display-chromium\error-context.md
+
+
+
+[53/66] [chromium] › tests\e2e\login-validation.spec.ts:82:3 › Login Page - Form Validation › form submission disabled during loading
+  48) [chromium] › tests\e2e\login-validation.spec.ts:82:3 › Login Page - Form Validation › form submission disabled during loading 
+
+    Error: locator.click: Error: strict mode violation: locator('button:has-text("Sign in")') resolved to 2 elements:
+        1) <button type="button">…</button> aka getByRole('button', { name: 'Sign in as account with Google' })
+        2) <button type="submit">Sign in</button> aka getByRole('button', { name: 'Sign in', exact: true })
+
+    Call log:
+      - waiting for locator('button:has-text("Sign in")')
+
+
+      87 |     // Click submit
+      88 |     const submitButton = page.locator('button:has-text("Sign in")');
+    > 89 |     await submitButton.click();
+         |                        ^
+      90 |     
+      91 |     // Button should be disabled during submission
+      92 |     await expect(submitButton).toBeDisabled({ timeout: 2000 });
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\login-validation.spec.ts:89:24
+
+    Error Context: test-results\tests-e2e-login-validation-c59f3-ion-disabled-during-loading-chromium\error-context.md
+
+
+
+[54/66] [chromium] › tests\e2e\login-validation.spec.ts:95:3 › Login Page - Form Validation › navigation to forgot password
+  49) [chromium] › tests\e2e\login-validation.spec.ts:95:3 › Login Page - Form Validation › navigation to forgot password 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: a:has-text(/Forgot|reset/i)
+    Expected: visible
+    Error: Unexpected token "/" while parsing css selector "a:has-text(/Forgot|reset/i)". Did you mean to CSS.escape it?
+
+    Call log:
+      - Expect "toBeVisible" a:has-text(/Forgot|reset/i) with timeout 5000ms
+      - waiting for a:has-text(/Forgot|reset/i)
+
+
+       97 |     const forgotLink = page.locator('a:has-text(/Forgot|reset/i)');
+       98 |     
+    >  99 |     await expect(forgotLink).toBeVisible();
+          |                              ^
+      100 |     await expect(forgotLink).toHaveAttribute('href', '/forgot-password');
+      101 |   });
+      102 |
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\login-validation.spec.ts:99:30
+
+    Error Context: test-results\tests-e2e-login-validation-01528-vigation-to-forgot-password-chromium\error-context.md
+
+
+
+[55/66] [chromium] › tests\e2e\login-validation.spec.ts:103:3 › Login Page - Form Validation › navigation to sign up
+[56/66] [chromium] › tests\e2e\login-validation.spec.ts:111:3 › Login Page - Form Validation › keyboard navigation - tab through form
+[57/66] [chromium] › tests\e2e\login-validation.spec.ts:125:3 › Login Page - Form Validation › mobile responsiveness - form fits on small screen
+  50) [chromium] › tests\e2e\login-validation.spec.ts:125:3 › Login Page - Form Validation › mobile responsiveness - form fits on small screen 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('button:has-text("Sign in")')
+    Expected: visible
+    Error: strict mode violation: locator('button:has-text("Sign in")') resolved to 2 elements:
+        1) <button type="button">…</button> aka getByRole('button', { name: 'Sign in as account with Google' })
+        2) <button type="submit">Sign in</button> aka getByRole('button', { name: 'Sign in', exact: true })
+
+    Call log:
+      - Expect "toBeVisible" locator('button:has-text("Sign in")') with timeout 5000ms
+      - waiting for locator('button:has-text("Sign in")')
+
+
+      129 |     await expect(page.locator('input[type="email"]')).toBeVisible();
+      130 |     await expect(page.locator('input[type="password"]')).toBeVisible();
+    > 131 |     await expect(page.locator('button:has-text("Sign in")')).toBeVisible();
+          |                                                              ^
+      132 |     
+      133 |     // No horizontal scrolling
+      134 |     const viewportWidth = page.viewportSize()?.width || 375;
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\login-validation.spec.ts:131:62
+
+    Error Context: test-results\tests-e2e-login-validation-89fb8---form-fits-on-small-screen-chromium\error-context.md
+
+
+
+[58/66] [chromium] › tests\e2e\register-validation.spec.ts:10:3 › Register Page - Form Validation › email validation - invalid format feedback
+[59/66] [chromium] › tests\e2e\register-validation.spec.ts:23:3 › Register Page - Form Validation › email validation - valid email accepted
+  51) [chromium] › tests\e2e\register-validation.spec.ts:23:3 › Register Page - Form Validation › email validation - valid email accepted 
+
+    Error: expect(locator).not.toBeVisible() failed
+
+    Locator:  locator('[role="alert"]').first()
+    Expected: not visible
+    Received: visible
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "not toBeVisible" locator('[role="alert"]').first() with timeout 2000ms
+      - waiting for locator('[role="alert"]').first()
+        19 × locator resolved to <div role="alert" aria-live="assertive" id="__next-route-announcer__"></div>
+           - unexpected value "visible"
+
+
+      30 |     // No error should appear
+      31 |     const errorMsg = page.locator('[role="alert"]').first();
+    > 32 |     await expect(errorMsg).not.toBeVisible({ timeout: 2000 });
+         |                                ^
+      33 |   });
+      34 |
+      35 |   test('password strength indicator - weak password', async ({ page }) => {
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\register-validation.spec.ts:32:32
+
+    Error Context: test-results\tests-e2e-register-validat-87531-tion---valid-email-accepted-chromium\error-context.md
+
+
+
+[60/66] [chromium] › tests\e2e\register-validation.spec.ts:35:3 › Register Page - Form Validation › password strength indicator - weak password
+[61/66] [chromium] › tests\e2e\register-validation.spec.ts:46:3 › Register Page - Form Validation › password strength indicator - strong password
+[62/66] [chromium] › tests\e2e\register-validation.spec.ts:57:3 › Register Page - Form Validation › guardian fields show for ages 13-17
+  52) [chromium] › tests\e2e\register-validation.spec.ts:57:3 › Register Page - Form Validation › guardian fields show for ages 13-17 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('text=/Guardian|Parent/i')
+    Expected: visible
+    Error: strict mode violation: locator('text=/Guardian|Parent/i') resolved to 9 elements:
+        1) <button type="button">Parent / Guardian</button> aka getByRole('button', { name: 'Parent / Guardian' })
+        2) <p>Students aged 13–17 require an adult guardian to …</p> aka getByText('Students aged 13–17 require')
+        3) <p>👤 Guardian Consent Required</p> aka getByText('👤 Guardian Consent Required')
+        4) <p>Students aged 13–17 need parent/guardian approval…</p> aka getByText('Students aged 13–17 need')
+        5) <label>…</label> aka getByText('Guardian\'s full name*')
+        6) <p id="guardian-name-help">Parent or legal guardian name</p> aka getByText('Parent or legal guardian name')
+        7) <label>…</label> aka getByText('Guardian\'s email address*')
+        8) <li>Your guardian receives an email with a verificati…</li> aka getByText('Your guardian receives an')
+        9) <li>They sign into their parent account and enter the…</li> aka getByText('They sign into their parent')
+
+    Call log:
+      - Expect "toBeVisible" locator('text=/Guardian|Parent/i') with timeout 2000ms
+      - waiting for locator('text=/Guardian|Parent/i')
+
+
+      69 |     // Guardian fields should be visible
+      70 |     const guardianSection = page.locator('text=/Guardian|Parent/i');
+    > 71 |     await expect(guardianSection).toBeVisible({ timeout: 2000 });
+         |                                   ^
+      72 |   });
+      73 |
+      74 |   test('guardian fields hidden for ages 18+', async ({ page }) => {
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\register-validation.spec.ts:71:35
+
+    Error Context: test-results\tests-e2e-register-validat-632b9--fields-show-for-ages-13-17-chromium\error-context.md
+
+
+
+[63/66] [chromium] › tests\e2e\register-validation.spec.ts:74:3 › Register Page - Form Validation › guardian fields hidden for ages 18+
+  53) [chromium] › tests\e2e\register-validation.spec.ts:74:3 › Register Page - Form Validation › guardian fields hidden for ages 18+ 
+
+    Error: expect(locator).not.toBeVisible() failed
+
+    Locator: locator('text=/Guardian|Parent/i')
+    Expected: not visible
+    Error: strict mode violation: locator('text=/Guardian|Parent/i') resolved to 2 elements:
+        1) <button type="button">Parent / Guardian</button> aka getByRole('button', { name: 'Parent / Guardian' })
+        2) <p>Students aged 13–17 require an adult guardian to …</p> aka getByText('Students aged 13–17 require')
+
+    Call log:
+      - Expect "not toBeVisible" locator('text=/Guardian|Parent/i') with timeout 2000ms
+      - waiting for locator('text=/Guardian|Parent/i')
+
+
+      85 |     // Guardian fields should NOT be visible
+      86 |     const guardianSection = page.locator('text=/Guardian|Parent/i');
+    > 87 |     await expect(guardianSection).not.toBeVisible({ timeout: 2000 });
+         |                                       ^
+      88 |   });
+      89 |
+      90 |   test('form submission with valid data', async ({ page }) => {
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\register-validation.spec.ts:87:39
+
+    Error Context: test-results\tests-e2e-register-validat-c62a4--fields-hidden-for-ages-18--chromium\error-context.md
+
+
+
+[64/66] [chromium] › tests\e2e\register-validation.spec.ts:90:3 › Register Page - Form Validation › form submission with valid data
+  54) [chromium] › tests\e2e\register-validation.spec.ts:90:3 › Register Page - Form Validation › form submission with valid data 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: locator.fill: Test timeout of 30000ms exceeded.
+    Call log:
+      - waiting for locator('input[type="password"]').nth(1)
+
+
+      93 |     await page.locator('input[type="email"]').fill('john@example.com');
+      94 |     await page.locator('input[type="password"]').fill('SecurePass123!@#');
+    > 95 |     await page.locator('input[type="password"]').nth(1).fill('SecurePass123!@#');
+         |                                                         ^
+      96 |     
+      97 |     // Submit form
+      98 |     const submitButton = page.locator('button:has-text("Sign up")');
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\register-validation.spec.ts:95:57
+
+    Error Context: test-results\tests-e2e-register-validat-be531--submission-with-valid-data-chromium\error-context.md
+
+
+
+[65/66] [chromium] › tests\e2e\register-validation.spec.ts:106:3 › Register Page - Form Validation › form error accessibility - aria-invalid set on error
+[66/66] [chromium] › tests\e2e\register-validation.spec.ts:118:3 › Register Page - Form Validation › mobile touch targets are accessible (minimum 44px)
+  55) [chromium] › tests\e2e\register-validation.spec.ts:118:3 › Register Page - Form Validation › mobile touch targets are accessible (minimum 44px) 
+
+    Error: expect(received).toBeGreaterThanOrEqual(expected)
+
+    Expected: >= 44
+    Received:    34
+
+      126 |       if (box) {
+      127 |         // Verify minimum touch target size
+    > 128 |         expect(box.height).toBeGreaterThanOrEqual(44);
+          |                            ^
+      129 |         expect(box.width).toBeGreaterThanOrEqual(44);
+      130 |       }
+      131 |     }
+        at E:\Tutorera-for-Mentisera\tutorera-frontend\tests\e2e\register-validation.spec.ts:128:28
+
+    Error Context: test-results\tests-e2e-register-validat-011e4-re-accessible-minimum-44px--chromium\error-context.md
+
+
+  55 failed
+    [chromium] › e2e\admin-control-tower.spec.ts:280:1 › Control Tower renders operational pulses, pipelines, and action triage 
+    [chromium] › e2e\admin-control-tower.spec.ts:300:1 › Navigation to Parents Directory works end-to-end 
+    [chromium] › e2e\admin-control-tower.spec.ts:309:1 › Navigation to Refund Requests works end-to-end with dispute triage modal 
+    [chromium] › e2e\admin-control-tower.spec.ts:324:1 › Onboarding pipeline respects query parameter tab switching 
+    [chromium] › e2e\admin-control-tower.spec.ts:332:1 › Action button deep links preserve filter query parameters 
+    [chromium] › e2e\agreement-recovery.spec.ts:4:1 › stale agreement recovery (updated terms) ─────
+    [chromium] › e2e\agreement-recovery.spec.ts:4:1 › stale agreement recovery (failed refresh) ────
+    [chromium] › e2e\blog-discovery.spec.ts:3:1 › blog hub links to a discoverable topic index ─────
+    [chromium] › e2e\blog-discovery.spec.ts:14:1 › blog hub exposes valid CollectionPage JSON-LD ───
+    [chromium] › e2e\blog-discovery.spec.ts:22:1 › published static guide has Article and BreadcrumbList JSON-LD 
+    [chromium] › e2e\liquidity.spec.ts:20:1 › analyst filters observed liquidity segments and inspects score detail 
+    [chromium] › e2e\liquidity.spec.ts:31:1 › liquidity workspace stays within a mobile viewport ───
+    [chromium] › e2e\login.spec.ts:13:3 › Single Login Page (/login) › renders single login page with brand, form fields, toggle pass, and links 
+    [chromium] › e2e\login.spec.ts:39:3 › Single Login Page (/login) › displays password reset success message when ?reset=success is present 
+    [chromium] › e2e\login.spec.ts:47:3 › Single Login Page (/login) › displays session expired notice when ?session=expired is present 
+    [chromium] › e2e\login.spec.ts:55:3 › Single Login Page (/login) › displays error message on invalid email or password 
+    [chromium] › e2e\login.spec.ts:80:3 › Single Login Page (/login) › submits valid credentials and redirects standard user to /dashboard 
+    [chromium] › e2e\login.spec.ts:135:3 › Single Login Page (/login) › honors safe ?redirect=/privacy-center after login 
+    [chromium] › e2e\login.spec.ts:194:3 › Single Login Page (/login) › submits admin credentials and redirects to /admin 
+    [chromium] › e2e\login.spec.ts:251:3 › Single Login Page (/login) › redirects already authenticated user to /dashboard automatically 
+    [chromium] › e2e\matching.spec.ts:234:1 › Smart Tutor Matching renders redesigned UI, telemetry, simulator, and calibration tabs 
+    [chromium] › e2e\payout-report.spec.ts:65:1 › verified tutor downloads a date-filtered payout PDF 
+    [chromium] › e2e\payout-report.spec.ts:77:1 › tutor sees a truthful payout timeline and can request settlement 
+    [chromium] › e2e\payout-report.spec.ts:86:1 › finance admin downloads a selected tutor payout PDF 
+    [chromium] › e2e\payout-report.spec.ts:98:1 › analytics-only admin is not shown payout controls 
+    [chromium] › e2e\payout-report.spec.ts:105:1 › invalid tutor date range is rejected before an API request 
+    [chromium] › e2e\payout-report.spec.ts:120:1 › failed tutor report can be retried without a frozen control 
+    [chromium] › e2e\payout-report.spec.ts:134:1 › tutor payout controls remain usable on a mobile viewport 
+    [chromium] › e2e\qualification-review.spec.ts:3:1 › admin reviews a specific qualification with a mandatory rejection reason 
+    [chromium] › e2e\qualification-review.spec.ts:61:1 › tutor sees qualification feedback and refreshed decisions without admin controls 
+    [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: / — title has TUTORERA exactly once ─────────────
+    [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: / — canonical is self-referencing ───────────────
+    [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: / — og:url matches page ─────────────────────────
+    [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors — title has TUTORERA exactly once ───────
+    [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: /tutors — canonical is self-referencing ─────────
+    [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: /tutors — og:url matches page ───────────────────
+    [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors/subject/mathematics — title has TUTORERA exactly once 
+    [chromium] › e2e\seo-audit.spec.ts:18:3 › SEO: /tutors/subject/mathematics — canonical is self-referencing 
+    [chromium] › e2e\seo-audit.spec.ts:25:3 › SEO: /tutors/subject/mathematics — og:url matches page 
+    [chromium] › e2e\seo-audit.spec.ts:11:3 › SEO: /tutors/city/dubai — title has TUTORERA exactly once 
+    [chromium] › e2e\seo-audit.spec.ts:32:1 › SEO: zero-tutor page has noindex ─────────────────────
+    [chromium] › e2e\subject-catalogue.spec.ts:3:1 › reference subjects have reachable pages and a prefilled student request 
+    [chromium] › e2e\subject-catalogue.spec.ts:20:1 › subject page remains usable on a narrow screen and invalid slugs return 404 
+    [chromium] › e2e\tutor-opportunities.spec.ts:17:1 › tutor can rank and filter anonymized teaching opportunities 
+    [chromium] › e2e\tutor-opportunities.spec.ts:28:1 › opportunity workspace remains usable on mobile 
+    [chromium] › tests\e2e\login-validation.spec.ts:53:3 › Login Page - Form Validation › password visibility toggle 
+    [chromium] › tests\e2e\login-validation.spec.ts:68:3 › Login Page - Form Validation › server error display 
+    [chromium] › tests\e2e\login-validation.spec.ts:82:3 › Login Page - Form Validation › form submission disabled during loading 
+    [chromium] › tests\e2e\login-validation.spec.ts:95:3 › Login Page - Form Validation › navigation to forgot password 
+    [chromium] › tests\e2e\login-validation.spec.ts:125:3 › Login Page - Form Validation › mobile responsiveness - form fits on small screen 
+    [chromium] › tests\e2e\register-validation.spec.ts:23:3 › Register Page - Form Validation › email validation - valid email accepted 
+    [chromium] › tests\e2e\register-validation.spec.ts:57:3 › Register Page - Form Validation › guardian fields show for ages 13-17 
+    [chromium] › tests\e2e\register-validation.spec.ts:74:3 › Register Page - Form Validation › guardian fields hidden for ages 18+ 
+    [chromium] › tests\e2e\register-validation.spec.ts:90:3 › Register Page - Form Validation › form submission with valid data 
+    [chromium] › tests\e2e\register-validation.spec.ts:118:3 › Register Page - Form Validation › mobile touch targets are accessible (minimum 44px) 
+  11 passed (6.1m)

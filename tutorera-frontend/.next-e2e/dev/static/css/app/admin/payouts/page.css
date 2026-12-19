@@ -1,0 +1,16 @@
+/*!**************************************************************************************************************************************************************************************************************************************************************************************************!*\
+  !*** css ./node_modules/next/dist/build/webpack/loaders/css-loader/src/index.js??ruleSet[1].rules[15].oneOf[5].use[2]!./node_modules/next/dist/build/webpack/loaders/postcss-loader/src/index.js??ruleSet[1].rules[15].oneOf[5].use[3]!./src/components/Finance/PayoutReportDownload.module.css ***!
+  \**************************************************************************************************************************************************************************************************************************************************************************************************/
+.PayoutReportDownload_control__MFI3X { display: flex; align-items: end; gap: .65rem; flex-wrap: wrap; max-width: 100%; }
+.PayoutReportDownload_range__1Qi5Y { display: flex; align-items: end; gap: .55rem; color: #475569; max-width: 100%; min-width: 0; }
+.PayoutReportDownload_range__1Qi5Y label { display: grid; gap: .2rem; color: #475569; font-size: .75rem; font-weight: 700; min-width: 0; }
+.PayoutReportDownload_range__1Qi5Y input { width: 100%; min-width: 0; min-height: 42px; border: 1px solid #cbd5e1; border-radius: .55rem; background: #fff; color: #021550; padding: .45rem .55rem; font: inherit; }
+.PayoutReportDownload_control__MFI3X button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: .45rem; border: 0; border-radius: .6rem; padding: .65rem 1rem; background: #0329b2; color: #fff; cursor: pointer; font-weight: 800; transition: transform 150ms cubic-bezier(.23,1,.32,1), background-color 150ms ease; }
+.PayoutReportDownload_control__MFI3X button:active:not(:disabled) { transform: scale(.97); }
+.PayoutReportDownload_control__MFI3X button:disabled { cursor: wait; opacity: .65; }
+.PayoutReportDownload_control__MFI3X button:focus-visible, .PayoutReportDownload_range__1Qi5Y input:focus-visible { outline: 3px solid #08bffc; outline-offset: 3px; }
+.PayoutReportDownload_compact__3lmxZ { padding-top: .75rem; }
+.PayoutReportDownload_compact__3lmxZ .PayoutReportDownload_range__1Qi5Y { width: 100%; }
+@media (max-width: 560px) { .PayoutReportDownload_range__1Qi5Y { width: 100%; display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr); } .PayoutReportDownload_control__MFI3X button { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .PayoutReportDownload_control__MFI3X button { transition: background-color 150ms ease; } .PayoutReportDownload_control__MFI3X button:active:not(:disabled) { transform: none; } }
+

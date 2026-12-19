@@ -1,0 +1,12 @@
+{
+  "/tutors/subject/[slug]/page": "app/tutors/subject/[slug]/page.js",
+  "/login/page": "app/login/page.js",
+  "/earnings/page": "app/earnings/page.js",
+  "/page": "app/page.js",
+  "/tutors/page": "app/tutors/page.js",
+  "/admin/onboarding/page": "app/admin/onboarding/page.js",
+  "/admin/applications/[id]/page": "app/admin/applications/[id]/page.js",
+  "/tutor/application-status/page": "app/tutor/application-status/page.js",
+  "/subjects/page": "app/subjects/page.js",
+  "/blog/page": "app/blog/page.js"
+}
