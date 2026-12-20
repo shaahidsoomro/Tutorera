@@ -768,6 +768,18 @@ export const setHomeTuitionEligibility = async (req: AuthRequest, res: Response)
     return;
   }
   const { user, profile } = data;
+
+  // T4: Home-tuition eligibility requires police verification. An admin
+  // cannot grant home-tuition access to a tutor who lacks an approved
+  // police clearance certificate.
+  if (eligible && profile.policeVerificationStatus !== "approved") {
+    res.status(400).json({
+      success: false,
+      message: "Home-tuition eligibility requires an approved police clearance certificate.",
+    });
+    return;
+  }
+
   const wasEligible = profile.homeTuitionEligible;
   profile.homeTuitionEligible = eligible;
   if (eligible) {
