@@ -954,7 +954,7 @@ export const getAgeReviewStatus = async (req: AuthRequest, res: Response): Promi
   res.json({
     success: true,
     status: unknownAge ? "age_review_required" : guardianPending ? "guardian_consent_required" : "no_age_review_required",
-    enforcementEnabled: process.env.LEGACY_STUDENT_AGE_ENFORCEMENT === "true",
+    enforcementEnabled: true,
     supportRequired: unknownAge,
     message: unknownAge
       ? "Contact support for a secure age review. Do not submit identity documents in chat."

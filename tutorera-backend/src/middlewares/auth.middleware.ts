@@ -8,10 +8,10 @@ interface JwtPayload {
   role: UserRole;
 }
 
-// Opt-in restriction for historical students whose age is unknown.
-// Enable only after audit, staged notification, and support readiness.
+// Age review is mandatory for students whose date of birth is unknown or
+// invalid. A JWT is not proof of adulthood — guardianship must be verified
+// before tutoring features are available.
 const needsLegacyAgeReview = (user: { role: UserRole; dateOfBirth?: Date | null }) =>
-  process.env.LEGACY_STUDENT_AGE_ENFORCEMENT === "true" &&
   user.role === "student" &&
   (!user.dateOfBirth || !Number.isFinite(new Date(user.dateOfBirth).getTime()));
 
