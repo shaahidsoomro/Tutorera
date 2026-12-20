@@ -4,6 +4,7 @@ import Booking from "../models/Booking.model";
 import PaymentLedger from "../models/PaymentLedger.model";
 import TutorPayout from "../models/TutorPayout.model";
 import RefundRequest from "../models/RefundRequest.model";
+import GuaranteeClaim from "../models/GuaranteeClaim.model";
 import logger from "../config/logger";
 
 // ── Currency-qualified minimum thresholds ─────────────────────────────────────
@@ -84,6 +85,21 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
   };
 
   try {
+    // Exclude bookings that have an open refund request or guarantee claim
+    // (pending or approved but not yet processed/resolved). Paying a tutor
+    // while a refund is open lets money leave before the customer's remedy
+    // is settled.
+    const openRefunds = await RefundRequest.find({
+      status: { $in: ["pending", "approved"] },
+    }).select("booking").lean();
+    const openClaims = await GuaranteeClaim.find({
+      status: { $in: ["pending", "approved"] },
+    }).select("booking").lean();
+    const blockedBookingIds = new Set([
+      ...openRefunds.map((r) => r.booking.toString()),
+      ...openClaims.map((c) => c.booking.toString()),
+    ]);
+
     // Fast pre-filter: exclude bookings already under an in-flight payout.
     // This is an optimization only — the real race guard is the
     // compare-and-set inside the transaction below.
@@ -102,6 +118,7 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
       paymentStatus: "confirmed",
       payoutStatus: "pending",
       payoutRequestedAt: { $exists: true },
+      _id: { $nin: [...blockedBookingIds] },
     })
       .select("_id tutor tutorPayout currency")
       .limit(AUTO_PAYOUT_MAX_BATCH)

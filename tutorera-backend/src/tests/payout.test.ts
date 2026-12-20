@@ -8,12 +8,18 @@
  * No real MongoDB — all models are mocked so this runs on any environment.
  */
 
-/** Returns a mongoose-like query stub that supports .select().limit().lean() chains. */
-function mockQuery(value: unknown) {
+/** Returns a mongoose-like query stub that supports .select().limit().lean() chains.
+ *  If a filter with _id.$nin is provided, matching items are excluded. */
+function mockQuery(value: unknown, filter?: Record<string, unknown>) {
   const q: Record<string, unknown> = {};
+  let data = Array.isArray(value) ? value : [value];
+  if (filter && filter._id && filter._id.$nin) {
+    const ninIds = new Set(filter._id.$nin.map((id: unknown) => String(id)));
+    data = data.filter((item: any) => !ninIds.has(String(item._id)));
+  }
   q.select = jest.fn().mockReturnValue(q);
   q.limit = jest.fn().mockReturnValue(q);
-  q.lean = jest.fn().mockResolvedValue(value);
+  q.lean = jest.fn().mockResolvedValue(data);
   return q;
 }
 
@@ -46,6 +52,20 @@ jest.mock("../models/TutorPayout.model", () => ({
   },
 }));
 
+jest.mock("../models/RefundRequest.model", () => ({
+  __esModule: true,
+  default: {
+    find: jest.fn(),
+  },
+}));
+
+jest.mock("../models/GuaranteeClaim.model", () => ({
+  __esModule: true,
+  default: {
+    find: jest.fn(),
+  },
+}));
+
 jest.mock("mongoose", () => {
   const actual = jest.requireActual("mongoose");
   return { ...actual, startSession: jest.fn() };
@@ -54,6 +74,8 @@ jest.mock("mongoose", () => {
 import mongoose from "mongoose";
 import Booking from "../models/Booking.model";
 import TutorPayout from "../models/TutorPayout.model";
+import RefundRequest from "../models/RefundRequest.model";
+import GuaranteeClaim from "../models/GuaranteeClaim.model";
 import PaymentLedger from "../models/PaymentLedger.model";
 import {
   createPayoutRequests,
@@ -81,6 +103,8 @@ describe("createPayoutRequests", () => {
     session = makeMockSession();
     (mongoose.startSession as jest.Mock).mockResolvedValue(session);
     (TutorPayout.find as jest.Mock).mockReturnValue(mockQuery([]));
+    (RefundRequest.find as jest.Mock).mockReturnValue(mockQuery([]));
+    (GuaranteeClaim.find as jest.Mock).mockReturnValue(mockQuery([]));
     (PaymentLedger.create as jest.Mock).mockResolvedValue([{ _id: ledgerId }]);
     (TutorPayout.create as jest.Mock).mockResolvedValue([{ _id: payoutId }]);
   });
@@ -126,6 +150,36 @@ describe("createPayoutRequests", () => {
     const result = await createPayoutRequests();
     expect(result.skippedAlreadyPending).toBe(1);
     expect(TutorPayout.create).not.toHaveBeenCalled();
+  });
+
+  it("skips bookings with an open refund request", async () => {
+    (RefundRequest.find as jest.Mock).mockReturnValue(mockQuery([{ booking: bookingId }]));
+    (Booking.find as jest.Mock).mockImplementation((filter: any) =>
+      mockQuery([{ _id: bookingId, tutor: tutorId, tutorPayout: 50, currency: "USD" }], filter)
+    );
+    const result = await createPayoutRequests();
+    expect(result.requested).toBe(0);
+    expect(TutorPayout.create).not.toHaveBeenCalled();
+  });
+
+  it("skips bookings with an open guarantee claim", async () => {
+    (GuaranteeClaim.find as jest.Mock).mockReturnValue(mockQuery([{ booking: bookingId }]));
+    (Booking.find as jest.Mock).mockImplementation((filter: any) =>
+      mockQuery([{ _id: bookingId, tutor: tutorId, tutorPayout: 50, currency: "USD" }], filter)
+    );
+    const result = await createPayoutRequests();
+    expect(result.requested).toBe(0);
+    expect(TutorPayout.create).not.toHaveBeenCalled();
+  });
+
+  it("creates payout when refund is processed (closed)", async () => {
+    (RefundRequest.find as jest.Mock).mockReturnValue(mockQuery([]));
+    (Booking.find as jest.Mock).mockImplementation((filter: any) =>
+      mockQuery([{ _id: bookingId, tutor: tutorId, tutorPayout: 50, currency: "USD" }], filter)
+    );
+    const result = await createPayoutRequests();
+    expect(result.requested).toBe(1);
+    expect(TutorPayout.create).toHaveBeenCalledTimes(1);
   });
 
   it("generates unique transferRef values per call", async () => {

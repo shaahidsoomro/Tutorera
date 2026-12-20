@@ -8,6 +8,7 @@ import sendEmail from "../utils/sendEmail";
 import { renderTransactionalEmail } from "../utils/emailBrand";
 import { formatMoney } from "../utils/emailTemplates";
 import { LEGAL_CONFIG } from "../config/legal";
+import { logAudit } from "../utils/logAudit";
 
 // @desc    Submit a first session guarantee claim
 // @route   POST /api/guarantee/claim
@@ -55,6 +56,13 @@ export const submitClaim = async (req: AuthRequest, res: Response): Promise<void
     reason,
     details: details || "",
   });
+
+  // Hold the tutor payout on this booking while the claim is open so money
+  // cannot be paid out before the guarantee remedy is decided.
+  await Booking.findByIdAndUpdate(
+    bookingId,
+    { $set: { payoutStatus: "held", payoutNote: "Guarantee claim open — payout held" } },
+  );
 
   const formattedAmount = formatMoney(booking.amount, booking.currency || "USD");
   const adminRecipient = process.env.EMAIL_USER || LEGAL_CONFIG.PLATFORM_SUPER_ADMIN_EMAIL;
@@ -165,16 +173,47 @@ export const updateClaimStatus = async (req: AuthRequest, res: Response): Promis
     return;
   }
 
-  const claim = await GuaranteeClaim.findByIdAndUpdate(
-    req.params.id,
-    { status, adminNote, resolvedAt: new Date() },
-    { returnDocument: "after" }
-  ).populate("student", "name email");
-
+  const claim = await GuaranteeClaim.findById(req.params.id).populate("student", "name email");
   if (!claim) {
     res.status(404).json({ success: false, message: "Claim not found" });
     return;
   }
+
+  // State guard: only a pending claim can be resolved. Prevents double
+  // resolution and flipped decisions after a claim was already decided.
+  if (claim.status !== "pending") {
+    res.status(409).json({
+      success: false,
+      message: `Claim already ${claim.status} — cannot transition to ${status}.`,
+    });
+    return;
+  }
+
+  const now = new Date();
+  claim.status = status;
+  claim.adminNote = adminNote || "";
+  claim.resolvedAt = now;
+  claim.resolvedBy = req.user?._id;
+  await claim.save();
+
+  // Release or maintain the payout hold based on the decision.
+  // Rejected → release hold so the tutor can be paid.
+  // Approved → keep the hold while the refund/credit is processed.
+  if (status === "rejected") {
+    await Booking.findByIdAndUpdate(claim.booking, {
+      $set: { payoutStatus: "pending", payoutNote: "Guarantee claim rejected — payout released" },
+    });
+  }
+
+  await logAudit({
+    action: `guarantee_claim_${status}`,
+    actor: req.user?.name || "Admin",
+    actorId: req.user?._id?.toString(),
+    entity: "GuaranteeClaim",
+    targetId: claim._id.toString(),
+    targetName: (claim.student as { name?: string } | null)?.name || claim.student?.toString(),
+    metadata: { bookingId: claim.booking.toString(), decision: status, adminNote },
+  });
 
   // Email student about the decision
   const student = claim.student as unknown as { name: string; email: string };

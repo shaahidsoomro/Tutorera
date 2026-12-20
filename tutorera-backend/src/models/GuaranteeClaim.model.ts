@@ -8,7 +8,10 @@ export interface IGuaranteeClaim extends Document {
   details: string;
   status: "pending" | "approved" | "rejected";
   adminNote: string;
+  resolvedAt?: Date;
+  resolvedBy?: Types.ObjectId;
   createdAt: Date;
+  updatedAt: Date;
 }
 
 const guaranteeClaimSchema = new Schema<IGuaranteeClaim>(
