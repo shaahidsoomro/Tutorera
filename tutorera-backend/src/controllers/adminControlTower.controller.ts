@@ -10,6 +10,7 @@ import Booking from "../models/Booking.model";
 import TutorProfile from "../models/TutorProfile.model";
 import User from "../models/User.model";
 import SafetyCase from "../models/SafetyCase.model";
+import AccountEnforcement from "../models/AccountEnforcement.model";
 import FeeConfig from "../models/FeeConfig.model";
 import MarketConfig from "../models/MarketConfig.model";
 import PaymentLedger from "../models/PaymentLedger.model";
@@ -538,36 +539,90 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
     return;
   }
 
+  // T5: Prevent re-resolving an already closed safety case
+  if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
+    res.status(409).json({
+      success: false,
+      message: `Safety case already ${safetyCase.status} — cannot resolve again.`,
+    });
+    return;
+  }
+
+  // T5: A resolution summary is required to document what was done and why
+  if (!resolutionSummary || resolutionSummary.trim().length < 8) {
+    res.status(400).json({
+      success: false,
+      message: "A resolution summary of at least 8 characters is required.",
+    });
+    return;
+  }
+
+  // T5: High and critical severity cases require a concrete action, not "none"
+  if (
+    (safetyCase.severity === "high" || safetyCase.severity === "critical") &&
+    (!actionTaken || actionTaken === "none")
+  ) {
+    res.status(400).json({
+      success: false,
+      message: `A ${safetyCase.severity} severity case requires a concrete action (warning, suspension, ban, or refund).`,
+    });
+    return;
+  }
+
   safetyCase.status = "resolved";
   safetyCase.actionTaken = actionTaken || "none";
-  safetyCase.resolutionSummary = resolutionSummary;
+  safetyCase.resolutionSummary = resolutionSummary.trim();
   safetyCase.resolvedAt = new Date();
+  safetyCase.assignedOfficer = req.user?._id;
 
-  // If action is suspend/ban, update reported user
-  if (["account_suspended", "account_banned"].includes(actionTaken)) {
-    await User.findByIdAndUpdate(safetyCase.reportedUser, { isActive: false });
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      await safetyCase.save({ session });
+
+      // If action is suspend/ban, update reported user and create enforcement record
+      if (["account_suspended", "account_banned"].includes(actionTaken)) {
+        const reportedUser = await User.findById(safetyCase.reportedUser).session(session);
+        if (reportedUser) {
+          const previousStatus = reportedUser.accountStatus || "active";
+          reportedUser.isActive = false;
+          reportedUser.accountStatus = actionTaken === "account_banned" ? "banned" : "suspended";
+          await reportedUser.save({ session, validateBeforeSave: false });
+
+          await AccountEnforcement.create([{
+            user: safetyCase.reportedUser,
+            action: actionTaken === "account_banned" ? "banned" : "suspended",
+            reason: resolutionSummary.trim(),
+            actor: new mongoose.Types.ObjectId(req.user?._id),
+            safetyCase: safetyCase._id,
+            previousStatus,
+            resultingStatus: reportedUser.accountStatus,
+          }], { session });
+        }
+      }
+
+      // Finance resolution for disputed bookings
+      if (safetyCase.booking && paymentAction) {
+        const bookingId = (safetyCase.booking as any)._id ?? safetyCase.booking;
+        if (paymentAction === "refund") {
+          await Booking.findByIdAndUpdate(bookingId, { $set: { paymentStatus: "refunded" } }, { session });
+        } else if (paymentAction === "dismiss") {
+          await Booking.findByIdAndUpdate(bookingId, { $set: { paymentStatus: "confirmed" } }, { session });
+        }
+      }
+
+      await logAudit({
+        action: "safety_case_resolved",
+        actor: req.user?.name ?? "admin",
+        actorId: req.user?._id?.toString(),
+        entity: "SafetyCase",
+        targetId: safetyCase._id.toString(),
+        metadata: { actionTaken, paymentAction: paymentAction ?? null },
+      }, session);
+    });
+  } finally {
+    await session.endSession();
   }
-
-  // Finance resolution for disputed bookings
-  if (safetyCase.booking && paymentAction) {
-    const bookingId = (safetyCase.booking as any)._id ?? safetyCase.booking;
-    if (paymentAction === "refund") {
-      await Booking.findByIdAndUpdate(bookingId, { $set: { paymentStatus: "refunded" } });
-    } else if (paymentAction === "dismiss") {
-      await Booking.findByIdAndUpdate(bookingId, { $set: { paymentStatus: "confirmed" } });
-    }
-  }
-
-  await safetyCase.save();
-
-  await logAudit({
-    action: "safety_case_resolved",
-    actor: req.user?.name ?? "admin",
-    actorId: req.user?._id?.toString(),
-    entity: "SafetyCase",
-    targetId: safetyCase._id.toString(),
-    metadata: { actionTaken, paymentAction: paymentAction ?? null },
-  });
 
   res.json({ success: true, message: "Safety case resolved successfully." });
 };
