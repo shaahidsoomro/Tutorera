@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { permanentRedirect } from "next/navigation";
 import type { Metadata } from "next";
 import { fetchTutor, fetchTutorBySlug, tutorProfileHref } from "@/lib/tutor-directory";
 import { generateTutorProfileMetadata, TutorProfilePageBody } from "../_shared/TutorProfilePage";
@@ -34,7 +34,7 @@ export default async function TutorProfileRoute({ params }: Props) {
   const { tutor, isLegacy } = await resolveTutor(segments);
 
   if (isLegacy && tutor?.slug) {
-    redirect(tutorProfileHref(tutor));
+    permanentRedirect(tutorProfileHref(tutor));
   }
 
   return <TutorProfilePageBody tutor={tutor} />;

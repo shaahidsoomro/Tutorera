@@ -39,12 +39,16 @@ export default function StudentsDirectoryPage() {
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [student360, setStudent360] = useState<Student360Data | null>(null);
   const [loading360, setLoading360] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const PAGE_SIZE = 50;
 
   const fetchStudents = async () => {
     setLoading(true);
     try {
-      const res = await api.get("/admin/users?role=student&limit=100");
+      const res = await api.get(`/admin/users?role=student&limit=${PAGE_SIZE}&page=${page}`);
       setStudents(res.data.users || []);
+      setTotalPages(Math.ceil((res.data.total || 0) / PAGE_SIZE));
     } catch (err) {
       console.error("Failed to load students:", err);
       showError("Failed to load students.");
@@ -55,7 +59,7 @@ export default function StudentsDirectoryPage() {
 
   useEffect(() => {
     fetchStudents();
-  }, []);
+  }, [page]);
 
   const openStudent360 = async (id: string) => {
     setSelectedStudentId(id);
@@ -188,6 +192,45 @@ export default function StudentsDirectoryPage() {
             </tbody>
           </table>
         )}
+      </div>
+
+      {/* Pagination */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "1.5rem", gap: "1rem" }}>
+        <div style={{ color: UI_COLORS.gray500, fontSize: "0.82rem" }}>
+          Page {page} of {totalPages}
+        </div>
+        <div style={{ display: "flex", gap: "0.5rem" }}>
+          <button
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+            disabled={page <= 1 || loading}
+            style={{
+              padding: "0.5rem 1rem",
+              backgroundColor: page <= 1 ? UI_COLORS.card : "white",
+              border: `1px solid ${UI_COLORS.border}`,
+              borderRadius: "0.4rem",
+              fontSize: "0.82rem",
+              cursor: page <= 1 ? "not-allowed" : "pointer",
+              opacity: page <= 1 ? 0.5 : 1,
+            }}
+          >
+            ← Prev
+          </button>
+          <button
+            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+            disabled={page >= totalPages || loading}
+            style={{
+              padding: "0.5rem 1rem",
+              backgroundColor: page >= totalPages ? UI_COLORS.card : "white",
+              border: `1px solid ${UI_COLORS.border}`,
+              borderRadius: "0.4rem",
+              fontSize: "0.82rem",
+              cursor: page >= totalPages ? "not-allowed" : "pointer",
+              opacity: page >= totalPages ? 0.5 : 1,
+            }}
+          >
+            Next →
+          </button>
+        </div>
       </div>
 
       {/* Student 360° Drawer Modal */}

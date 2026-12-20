@@ -493,9 +493,9 @@ export const getSystemHealth = async (req: AuthRequest, res: Response): Promise<
 export const listSafetyCases = async (req: AuthRequest, res: Response): Promise<void> => {
   const { status, severity, category } = req.query;
   const filter: Record<string, unknown> = {};
-  if (status) filter.status = status;
-  if (severity) filter.severity = severity;
-  if (category) filter.category = category;
+  if (typeof status === "string") filter.status = status;
+  if (typeof severity === "string") filter.severity = severity;
+  if (typeof category === "string") filter.category = category;
 
   const cases = await SafetyCase.find(filter)
     .populate("reporter", "name email avatar")
@@ -509,23 +509,42 @@ export const listSafetyCases = async (req: AuthRequest, res: Response): Promise<
 };
 
 export const createSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
-  const count = await SafetyCase.countDocuments();
-  const caseId = `CASE-2026-${String(count + 1).padStart(4, "0")}`;
+  const year = new Date().getFullYear();
+  let caseId = "";
+  let created = false;
 
-  const newCase = await SafetyCase.create({
-    caseId,
-    reporter: req.user?._id,
-    reportedUser: req.body.reportedUserId,
-    booking: req.body.bookingId,
-    request: req.body.requestId,
-    category: req.body.category,
-    severity: req.body.severity || "medium",
-    evidence: req.body.evidence || [],
-    internalNotes: req.body.initialNote
-      ? [{ author: req.user?._id, text: req.body.initialNote, createdAt: new Date() }]
-      : [],
-  });
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const count = await SafetyCase.countDocuments({ caseId: new RegExp(`^CASE-${year}-`) });
+    caseId = `CASE-${year}-${String(count + 1).padStart(4, "0")}`;
 
+    try {
+      await SafetyCase.create({
+        caseId,
+        reporter: req.user?._id,
+        reportedUser: req.body.reportedUserId,
+        booking: req.body.bookingId,
+        request: req.body.requestId,
+        category: req.body.category,
+        severity: req.body.severity || "medium",
+        evidence: req.body.evidence || [],
+        internalNotes: req.body.initialNote
+          ? [{ author: req.user?._id, text: req.body.initialNote, createdAt: new Date() }]
+          : [],
+      });
+      created = true;
+      break;
+    } catch (error: any) {
+      if (error.code === 11000) continue;
+      throw error;
+    }
+  }
+
+  if (!created) {
+    res.status(500).json({ success: false, message: "Failed to create safety case. Please retry." });
+    return;
+  }
+
+  const newCase = await SafetyCase.findOne({ caseId });
   res.status(201).json({ success: true, case: newCase });
 };
 

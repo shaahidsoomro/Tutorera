@@ -19,6 +19,7 @@ type ProfileLike = Pick<
   | "degreeVerificationStatus"
   | "demoVideoStatus"
   | "agreementAcceptedAt"
+  | "agreementAcceptanceRequired"
   | "legacyAgreementStatus"
   | "suspendedAt"
   | "reVerificationRequired"
@@ -28,6 +29,12 @@ type ProfileLike = Pick<
   | "adminApprovalExempt"
   | "marketplaceEligible"
 >;
+
+/** Electronic acceptance of the current agreement, including pre-consent records. */
+export function isAgreementSatisfied(profile: ProfileLike | Record<string, any>): boolean {
+  if (profile.agreementAcceptanceRequired) return false;
+  return Boolean(profile.agreementAcceptedAt) || profile.legacyAgreementStatus === "accepted";
+}
 
 /** At least one (subject, level) pair an administrator has explicitly approved. */
 export function hasApprovedTeachingSubject(profile: ProfileLike | Record<string, any>): boolean {
@@ -43,11 +50,6 @@ export function hasCoreDocumentsApproved(profile: ProfileLike | Record<string, a
     profile.degreeVerificationStatus === "approved" &&
     profile.demoVideoStatus === "approved"
   );
-}
-
-/** Electronic acceptance of the current agreement, including pre-consent records. */
-export function isAgreementSatisfied(profile: ProfileLike | Record<string, any>): boolean {
-  return Boolean(profile.agreementAcceptedAt) || profile.legacyAgreementStatus === "accepted";
 }
 
 /** Suspension, re-verification and termination always revoke marketplace access. */

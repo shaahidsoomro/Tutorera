@@ -193,7 +193,7 @@ export async function evaluateTutorActivation(
   }
 
   // Grandfathering check for legacy tutors: if marked legacy accepted
-  if (!currentAgreementAccepted && profile.legacyAgreementStatus === "accepted" && profile.agreementAcceptedAt) {
+  if (!currentAgreementAccepted && !profile.agreementAcceptanceRequired && profile.legacyAgreementStatus === "accepted" && profile.agreementAcceptedAt) {
     currentAgreementAccepted = true;
     mandatoryConsentsAccepted = true;
   }

@@ -54,7 +54,7 @@ export default function ApprovalsPage() {
   const [requests, setRequests] = useState<ApprovalRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [reviewing, setReviewing] = useState<string | null>(null);
-  const [note, setNote] = useState("");
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
 
   async function load() {
@@ -74,8 +74,8 @@ export default function ApprovalsPage() {
   async function decide(id: string, decision: "approved" | "rejected") {
     setReviewing(id);
     try {
-      await api.post(`/admin/approvals/${id}/review`, { decision, reviewNote: note });
-      setNote("");
+      await api.post(`/admin/approvals/${id}/review`, { decision, reviewNote: notes[id] || "" });
+      setNotes((prev) => { const next = { ...prev }; delete next[id]; return next; });
       await load();
     } catch (err: unknown) {
       const msg =
@@ -207,8 +207,8 @@ export default function ApprovalsPage() {
 
               <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
                 <textarea
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
+                  value={notes[r._id] || ""}
+                  onChange={(e) => setNotes((prev) => ({ ...prev, [r._id]: e.target.value }))}
                   placeholder="Review note (optional)"
                   rows={2}
                   style={{

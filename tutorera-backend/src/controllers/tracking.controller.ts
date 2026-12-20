@@ -572,6 +572,7 @@ export const updateDegree = async (req: AuthRequest, res: Response): Promise<voi
   const data = await loadProfileOr404(req, res);
   if (!data) return;
   const { status, reason } = req.body;
+  const autoApproveSubjects = req.body.autoApproveSubjects === true || req.body.autoApproveSubjects === "true";
   if (!["approved", "rejected", "pending"].includes(status)) {
     res.status(400).json({ success: false, message: "Invalid status" });
     return;
@@ -603,16 +604,18 @@ export const updateDegree = async (req: AuthRequest, res: Response): Promise<voi
       document: "Degree", ctaArgs: ctaArgs(user), title: "Qualification verified", message: `Qualification ${qualificationIndex + 1} has been verified. Overall educational review: ${profile.degreeVerificationStatus}.`, link: "/tutor/application-status", type: "verification"
     });
     syncTutorBadges(user._id.toString()).catch(() => {});
-    try {
-      const { approved } = await autoApproveEligibleSubjects(data.profile._id.toString(), { id: req.user!._id.toString(), name: actor.name });
-      if (approved.length) {
-        profile = (await TutorProfile.findById(data.profile._id)) ?? profile;
-        await NotificationService.publishEvent(user._id.toString(), "verification.subject_eligibility", {
-          title: "Subjects approved ✅", message: `You're now approved to teach ${approved.join(", ")}.`, link: "/tutor/application-status", type: "verification"
-        });
+    if (autoApproveSubjects) {
+      try {
+        const { approved } = await autoApproveEligibleSubjects(data.profile._id.toString(), { id: req.user!._id.toString(), name: actor.name });
+        if (approved.length) {
+          profile = (await TutorProfile.findById(data.profile._id)) ?? profile;
+          await NotificationService.publishEvent(user._id.toString(), "verification.subject_eligibility", {
+            title: "Subjects approved ✅", message: `You're now approved to teach ${approved.join(", ")}.`, link: "/tutor/application-status", type: "verification"
+          });
+        }
+      } catch (error) {
+        console.error("Subject auto-approval after qualification approval failed:", error);
       }
-    } catch (error) {
-      console.error("Subject auto-approval after qualification approval failed:", error);
     }
   } else if (status === "rejected") {
     await NotificationService.publishEvent(user._id.toString(), "verification.rejected", {

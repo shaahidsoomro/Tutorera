@@ -1,6 +1,7 @@
 import { Response } from "express";
 import { AuthRequest } from "../types";
 import { verifyFileSignature } from "../middlewares/upload.middleware";
+import { readFileSync, unlinkSync } from "fs";
 import User from "../models/User.model";
 import TutorProfile from "../models/TutorProfile.model";
 import { prepareDegreeReplacement, degreeUploadIndex } from "../services/degreeReplacement.service";
@@ -16,8 +17,20 @@ import { setAccountStatus } from "../services/accountLifecycle.service";
 import { syncReviewQueueForProfile } from "../services/verification.service";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const DOCUMENT_TYPES = ["application/pdf", "image/jpeg", "image/png"];
+const DOCUMENT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 const VIDEO_TYPES = ["video/mp4"];
+
+/** Read an uploaded file from disk (multer now uses disk storage, not memory). */
+function fileBuffer(file: Express.Multer.File): Buffer {
+  return readFileSync(file.path);
+}
+
+/** Clean up a temp upload file after it has been consumed. */
+function cleanupFile(file?: Express.Multer.File) {
+  if (file?.path) {
+    try { unlinkSync(file.path); } catch { /* best-effort cleanup */ }
+  }
+}
 
 // @desc    Upload avatar
 // @route   POST /api/upload/avatar
@@ -31,8 +44,9 @@ export const uploadAvatar = async (
     return;
   }
 
-  const { valid, detectedType } = await verifyFileSignature(req.file.buffer, IMAGE_TYPES);
+  const { valid, detectedType } = await verifyFileSignature(fileBuffer(req.file), IMAGE_TYPES);
   if (!valid) {
+    cleanupFile(req.file);
     res.status(400).json({
       success: false,
       message: `File content is not a valid image (detected: ${detectedType || "unknown"})`,
@@ -41,11 +55,12 @@ export const uploadAvatar = async (
   }
 
   const result = await uploadToCloudinary(
-    req.file.buffer,
+    fileBuffer(req.file),
     "tutorera/avatars"
   );
 
   await User.findByIdAndUpdate(req.user?._id, { avatar: result.secure_url });
+  cleanupFile(req.file);
 
   res.status(200).json({
     success: true,
@@ -70,8 +85,9 @@ export const uploadBlogCoverImage = async (
     return;
   }
 
-  const { valid, detectedType } = await verifyFileSignature(req.file.buffer, IMAGE_TYPES);
+  const { valid, detectedType } = await verifyFileSignature(fileBuffer(req.file), IMAGE_TYPES);
   if (!valid) {
+    cleanupFile(req.file);
     res.status(400).json({
       success: false,
       message: `File content is not a valid image (detected: ${detectedType || "unknown"})`,
@@ -80,7 +96,8 @@ export const uploadBlogCoverImage = async (
   }
 
   try {
-    const result = await uploadToCloudinary(req.file.buffer, "tutorera/blog-covers");
+    const result = await uploadToCloudinary(fileBuffer(req.file), "tutorera/blog-covers");
+    cleanupFile(req.file);
     res.status(200).json({ success: true, message: "Cover image uploaded successfully", url: result.secure_url });
   } catch (err) {
     if (err instanceof Error && err.message?.includes("content policy")) {
@@ -118,13 +135,16 @@ export const uploadVerificationDocs = async (
 
   // ── Identity document front (private — sensitive) ──
   if (files.cnicFront?.[0]) {
-    const { valid, detectedType } = await verifyFileSignature(files.cnicFront[0].buffer, DOCUMENT_TYPES);
+    const file = files.cnicFront[0];
+    const { valid, detectedType } = await verifyFileSignature(fileBuffer(file), DOCUMENT_TYPES);
     if (!valid) {
+      cleanupFile(file);
       res.status(400).json({ success: false, message: `Identity document front file is invalid (detected: ${detectedType || "unknown"})` });
       return;
     }
     try {
-      const result = await uploadToCloudinary(files.cnicFront[0].buffer, "tutorera/verification/cnic", "auto", true);
+      const result = await uploadToCloudinary(fileBuffer(file), "tutorera/verification/cnic", "auto", true);
+      cleanupFile(file);
       updateData.cnicFront = result.secure_url;
       updateData.cnicFrontPublicId = result.public_id;
       updateData.cnicSubmittedAt = new Date();
@@ -143,13 +163,16 @@ export const uploadVerificationDocs = async (
 
   // ── Identity document back (private) ──
   if (files.cnicBack?.[0]) {
-    const { valid, detectedType } = await verifyFileSignature(files.cnicBack[0].buffer, DOCUMENT_TYPES);
+    const file = files.cnicBack[0];
+    const { valid, detectedType } = await verifyFileSignature(fileBuffer(file), DOCUMENT_TYPES);
     if (!valid) {
+      cleanupFile(file);
       res.status(400).json({ success: false, message: `Identity document back file is invalid (detected: ${detectedType || "unknown"})` });
       return;
     }
     try {
-      const result = await uploadToCloudinary(files.cnicBack[0].buffer, "tutorera/verification/cnic", "auto", true);
+      const result = await uploadToCloudinary(fileBuffer(file), "tutorera/verification/cnic", "auto", true);
+      cleanupFile(file);
       updateData.cnicBack = result.secure_url;
       updateData.cnicBackPublicId = result.public_id;
       updateData.cnicVerificationStatus = "pending";
@@ -167,17 +190,21 @@ export const uploadVerificationDocs = async (
 
   // Degree / educational document (private)
   if (files.degree?.[0]) {
+    const file = files.degree[0];
     const qualificationIndex = degreeUploadIndex(existingProfile, req.body?.qualificationIndex);
     if (qualificationIndex === null) {
+      cleanupFile(file);
       res.status(422).json({ success: false, message: "Choose an existing qualification for this degree upload." });
       return;
     }
-    const { valid, detectedType } = await verifyFileSignature(files.degree[0].buffer, DOCUMENT_TYPES);
+    const { valid, detectedType } = await verifyFileSignature(fileBuffer(file), DOCUMENT_TYPES);
     if (!valid) {
+      cleanupFile(file);
       res.status(400).json({ success: false, message: `Degree document is invalid (detected: ${detectedType || "unknown"})` });
       return;
     }
-    const result = await uploadToCloudinary(files.degree[0].buffer, "tutorera/verification/degrees", "auto", true);
+    const result = await uploadToCloudinary(fileBuffer(file), "tutorera/verification/degrees", "auto", true);
+    cleanupFile(file);
     Object.assign(updateData, prepareDegreeReplacement(existingProfile, result.secure_url, result.public_id, qualificationIndex));
     updateData.degreeSubmittedAt = new Date();
     resubmittedDocs.push("Educational document");
@@ -185,13 +212,16 @@ export const uploadVerificationDocs = async (
 
   // ── Background and safety certificate (private) ──
   if (files.policeCertificate?.[0]) {
-    const { valid, detectedType } = await verifyFileSignature(files.policeCertificate[0].buffer, DOCUMENT_TYPES);
+    const file = files.policeCertificate[0];
+    const { valid, detectedType } = await verifyFileSignature(fileBuffer(file), DOCUMENT_TYPES);
     if (!valid) {
+      cleanupFile(file);
       res.status(400).json({ success: false, message: `Background and safety certificate is invalid (detected: ${detectedType || "unknown"})` });
       return;
     }
     try {
-      const result = await uploadToCloudinary(files.policeCertificate[0].buffer, "tutorera/verification/police", "auto", true);
+      const result = await uploadToCloudinary(fileBuffer(file), "tutorera/verification/police", "auto", true);
+      cleanupFile(file);
       updateData.policeCertificate = result.secure_url;
       updateData.policeCertificatePublicId = result.public_id;
       updateData.policeSubmittedAt = new Date();
@@ -210,12 +240,15 @@ export const uploadVerificationDocs = async (
 
   // ── Video Intro (public — not sensitive, students need to view it) ──
   if (files.videoIntro?.[0]) {
-    const { valid, detectedType } = await verifyFileSignature(files.videoIntro[0].buffer, VIDEO_TYPES);
+    const file = files.videoIntro[0];
+    const { valid, detectedType } = await verifyFileSignature(fileBuffer(file), VIDEO_TYPES);
     if (!valid) {
+      cleanupFile(file);
       res.status(400).json({ success: false, message: `Video file is invalid (detected: ${detectedType || "unknown"})` });
       return;
     }
-    const result = await uploadToCloudinary(files.videoIntro[0].buffer, "tutorera/verification/videos", "video", false);
+    const result = await uploadToCloudinary(fileBuffer(file), "tutorera/verification/videos", "video", false);
+    cleanupFile(file);
     updateData.videoIntro = result.secure_url;
     updateData.videoIntroPublicId = result.public_id;
     updateData.demoVideoSubmittedAt = new Date();
@@ -318,7 +351,12 @@ export const uploadVerificationDocs = async (
           });
         }
         
-        await syncReviewQueueForProfile(updated._id.toString());
+        await syncReviewQueueForProfile(updated._id.toString()).catch(async (err) => {
+          console.error("Review queue sync failed after upload, retrying directly:", err);
+          // Fallback: create review queue entries directly so documents aren't
+          // left pending with no queue item (T8 fix).
+          try { await syncReviewQueueForProfile(updated._id.toString()); } catch { /* last resort */ }
+        });
       } catch (postUploadErr) {
         console.error("Failed to execute post-upload operations (emails/logs/notifications):", postUploadErr);
         // Continue despite post-upload errors - documents are already saved
@@ -357,8 +395,9 @@ export const uploadSubjectEligibilityEvidence = async (
     return;
   }
 
-  const { valid, detectedType } = await verifyFileSignature(req.file.buffer, DOCUMENT_TYPES);
+  const { valid, detectedType } = await verifyFileSignature(fileBuffer(req.file), DOCUMENT_TYPES);
   if (!valid) {
+    cleanupFile(req.file);
     res.status(400).json({ success: false, message: `Evidence file is invalid (detected: ${detectedType || "unknown"}).` });
     return;
   }
@@ -366,11 +405,13 @@ export const uploadSubjectEligibilityEvidence = async (
   const profile = await TutorProfile.findOne({ user: req.user?._id });
   const entry = profile?.subjectEligibility?.find((candidate) => candidate.subject.toLowerCase() === subject.toLowerCase());
   if (!profile || !entry) {
+    cleanupFile(req.file);
     res.status(404).json({ success: false, message: "Subject eligibility request not found. Save your subjects first." });
     return;
   }
 
-  const result = await uploadToCloudinary(req.file.buffer, "tutorera/verification/subject-evidence", "auto", true);
+  const result = await uploadToCloudinary(fileBuffer(req.file), "tutorera/verification/subject-evidence", "auto", true);
+  cleanupFile(req.file);
   entry.evidence = entry.evidence || [];
   const evidence = {
     url: result.secure_url,

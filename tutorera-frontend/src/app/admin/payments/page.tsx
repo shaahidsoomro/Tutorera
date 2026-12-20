@@ -54,7 +54,7 @@ function PaymentsContent() {
   }, [searchParams]);
 
   useEffect(() => {
-    api.get("/admin/bookings")
+    api.get("/admin/bookings?limit=500")
       .then(res => setBookings(res.data.bookings || []))
       .catch(console.error)
       .finally(() => setLoading(false));

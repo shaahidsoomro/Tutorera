@@ -54,6 +54,7 @@ function hasPermission(adminRole?: string, adminPermissions?: string[], required
       growth: ["growth.read","growth.manage","broadcast.send","analytics.read","users.read"],
       content: ["growth.read","analytics.read"],
       analyst: ["analytics.read","request.read","tutor.read","student.read","bookings.read","payment.read","matching.read","growth.read","market.read","audit.read","system.monitor"],
+      country_admin: ["market.read","market.configure","analytics.read","tutor.read","student.read","request.read","bookings.read","payment.read","payout.read","finance.fee_configure","audit.read"],
     };
     const perms = rolePerms[adminRole] || [];
     if (perms.includes("*") || perms.includes(required)) return true;

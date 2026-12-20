@@ -1,8 +1,20 @@
 import multer from "multer";
 import { Request } from "express";
 import * as FileType from "file-type";
+import { tmpdir } from "os";
+import { join } from "path";
+import { mkdirSync, mkdtempSync } from "fs";
 
-const storage = multer.memoryStorage();
+const uploadsDir = mkdtempSync(join(tmpdir(), "tutorera-uploads-"));
+mkdirSync(uploadsDir, { recursive: true });
+
+const storage = multer.diskStorage({
+  destination: uploadsDir,
+  filename: (_req, file, cb) => {
+    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, "_");
+    cb(null, `${Date.now()}-${safeName}`);
+  },
+});
 
 const fileFilter = (
   req: Request,

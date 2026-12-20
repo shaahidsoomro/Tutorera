@@ -36,13 +36,17 @@ export default function ParentsDirectoryPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [phaseFilter, setPhaseFilter] = useState<string>("ALL");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const PAGE_SIZE = 50;
 
   const fetchParents = async () => {
     setLoading(true);
     try {
-      const res = await api.get("/admin/onboarding/parents?limit=100");
+      const res = await api.get(`/admin/onboarding/parents?limit=${PAGE_SIZE}&page=${page}`);
       if (res.data?.success) {
         setParents(res.data.rows || []);
+        setTotalPages(Math.ceil((res.data.total || 0) / PAGE_SIZE));
         setSummary(res.data.summary || {});
       }
     } catch (err) {
@@ -54,7 +58,7 @@ export default function ParentsDirectoryPage() {
 
   useEffect(() => {
     fetchParents();
-  }, []);
+  }, [page]);
 
   const totalParents = parents.length;
   const totalLearners = parents.reduce((acc, p) => acc + (p.linkedLearners || 0), 0);
@@ -348,6 +352,45 @@ export default function ParentsDirectoryPage() {
             </table>
           </div>
         )}
+
+        {/* Pagination */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "1.5rem", gap: "1rem" }}>
+          <div style={{ color: UI_COLORS.gray500, fontSize: "0.82rem" }}>
+            Page {page} of {totalPages}
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            <button
+              onClick={() => setPage(p => Math.max(1, p - 1))}
+              disabled={page <= 1 || loading}
+              style={{
+                padding: "0.5rem 1rem",
+                backgroundColor: page <= 1 ? UI_COLORS.card : "white",
+                border: `1px solid ${UI_COLORS.border}`,
+                borderRadius: "0.4rem",
+                fontSize: "0.82rem",
+                cursor: page <= 1 ? "not-allowed" : "pointer",
+                opacity: page <= 1 ? 0.5 : 1,
+              }}
+            >
+              ← Prev
+            </button>
+            <button
+              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages || loading}
+              style={{
+                padding: "0.5rem 1rem",
+                backgroundColor: page >= totalPages ? UI_COLORS.card : "white",
+                border: `1px solid ${UI_COLORS.border}`,
+                borderRadius: "0.4rem",
+                fontSize: "0.82rem",
+                cursor: page >= totalPages ? "not-allowed" : "pointer",
+                opacity: page >= totalPages ? 0.5 : 1,
+              }}
+            >
+              Next →
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
