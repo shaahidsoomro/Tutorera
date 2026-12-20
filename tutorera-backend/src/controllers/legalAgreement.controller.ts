@@ -640,6 +640,12 @@ export const publishAdminAgreement = async (req: AuthRequest, res: Response): Pr
     for (const p of tutorProfiles) {
       p.tutorStatus = "agreement_reacceptance_required";
       p.agreementAcceptanceRequired = true;
+      // T3: A new agreement version requiring re-acceptance invalidates the
+      // tutor's previous acceptance. Clear agreementAcceptedAt so
+      // isAgreementSatisfied() returns false, and revoke marketplace
+      // eligibility until they sign the new version.
+      p.agreementAcceptedAt = undefined;
+      p.marketplaceEligible = false;
       await p.save({ validateBeforeSave: false });
     }
 

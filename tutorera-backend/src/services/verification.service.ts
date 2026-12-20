@@ -295,6 +295,18 @@ export async function rejectComponent(
   (profile as any)[rejectionField] = rejectionReason.trim();
   (profile as any)[reviewedField] = new Date();
 
+  // T2: Rejecting a live tutor's core document must remove them from the
+  // marketplace. CNIC, Degree and Demo Video are mandatory for marketplace
+  // approval — rejecting any one of them revokes verification eligibility.
+  const coreComponents = ["cnic", "degree", "demoVideo"];
+  const wasVerified = profile.isVerified === true;
+  const wasEligible = profile.marketplaceEligible === true;
+  if (coreComponents.includes(component) && (wasVerified || wasEligible)) {
+    profile.isVerified = false;
+    profile.marketplaceEligible = false;
+    profile.verificationStatus = "rejected";
+  }
+
   const tutorUser = await User.findById(item.tutor).select("name email applicationId");
 
   const session = await mongoose.startSession();
