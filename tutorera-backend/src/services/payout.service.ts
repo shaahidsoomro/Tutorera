@@ -84,7 +84,9 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
   };
 
   try {
-    // Exclude bookings already under an in-flight payout
+    // Fast pre-filter: exclude bookings already under an in-flight payout.
+    // This is an optimization only — the real race guard is the
+    // compare-and-set inside the transaction below.
     const inFlightPayouts = await TutorPayout.find({
       state: { $in: [...IN_FLIGHT_PAYOUT_STATES] },
     }).select("bookings").lean();
@@ -95,7 +97,7 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
     // Same eligibility as the booking payout flow: the lesson is completed, payment is
     // confirmed and the tutor has asked to be paid. Held, disputed or unrequested
     // bookings are never swept into a batch.
-    const eligibleBookings = await Booking.find({
+    const candidateBookings = await Booking.find({
       status: "completed",
       paymentStatus: "confirmed",
       payoutStatus: "pending",
@@ -105,11 +107,11 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
       .limit(AUTO_PAYOUT_MAX_BATCH)
       .lean();
 
-    result.scanned = eligibleBookings.length;
+    result.scanned = candidateBookings.length;
 
-    // Group by tutor + currency
+    // Group by tutor + currency, skipping bookings already in flight
     const groups = new Map<string, { tutorId: mongoose.Types.ObjectId; currency: string; bookingIds: mongoose.Types.ObjectId[]; total: number }>();
-    for (const booking of eligibleBookings) {
+    for (const booking of candidateBookings) {
       if (inFlightBookingIds.has(booking._id.toString())) {
         result.skippedAlreadyPending++;
         continue;
@@ -144,6 +146,18 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
       const session = await mongoose.startSession();
       try {
         await session.withTransaction(async () => {
+          // Re-check inside the transaction that none of these bookings have
+          // already been claimed by a concurrent payout scan. If any booking
+          // has moved out of "pending", abort this group — another scan won.
+          const alreadyClaimed = await Booking.countDocuments({
+            _id: { $in: group.bookingIds },
+            payoutStatus: { $ne: "pending" },
+          }).session(session);
+          if (alreadyClaimed > 0) {
+            result.skippedAlreadyPending++;
+            throw new PayoutError(409, "BOOKINGS_ALREADY_CLAIMED", "Some bookings in this group were claimed by a concurrent payout scan");
+          }
+
           const transferRef = generateTransferRef();
           const now = new Date();
 
@@ -173,9 +187,10 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
             ledgerEntry: ledger._id,
           }], { session });
 
-          // Advance each booking to payoutStatus=processing and record the ref
-          await Booking.updateMany(
-            { _id: { $in: group.bookingIds } },
+          // Advance each booking to payoutStatus=processing — compare-and-set
+          // so only bookings still in "pending" are moved.
+          const updated = await Booking.updateMany(
+            { _id: { $in: group.bookingIds }, payoutStatus: "pending" },
             {
               $set: {
                 payoutStatus: "processing",
@@ -187,6 +202,10 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
             { session }
           );
 
+          if (updated.modifiedCount !== group.bookingIds.length) {
+            throw new PayoutError(409, "BOOKINGS_STATE_CHANGED", "Some bookings changed state during the payout transaction");
+          }
+
           logger.info(
             { transferRef, tutorId: group.tutorId, currency: group.currency, amount: group.total, bookings: group.bookingIds.length, payoutId: payout._id },
             "Payout requested — manual transfer required"
@@ -194,10 +213,15 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
         });
         result.requested++;
       } catch (err) {
-        result.failed++;
-        const msg = err instanceof Error ? err.message : "unknown error";
-        result.errors.push(`Payout for tutor ${group.tutorId} (${group.currency}): ${msg}`);
-        logger.error({ err, tutorId: group.tutorId, currency: group.currency }, "Failed to create payout request");
+        if (err instanceof PayoutError && (err.code === "BOOKINGS_ALREADY_CLAIMED" || err.code === "BOOKINGS_STATE_CHANGED")) {
+          result.skippedAlreadyPending++;
+          logger.debug({ tutorId: group.tutorId, currency: group.currency }, "Payout group skipped — bookings claimed by concurrent scan");
+        } else {
+          result.failed++;
+          const msg = err instanceof Error ? err.message : "unknown error";
+          result.errors.push(`Payout for tutor ${group.tutorId} (${group.currency}): ${msg}`);
+          logger.error({ err, tutorId: group.tutorId, currency: group.currency }, "Failed to create payout request");
+        }
       } finally {
         await session.endSession();
       }

@@ -72,6 +72,11 @@ export async function submitApprovalRequest(
 /**
  * Review (approve or reject) a pending request.
  * Throws if: not found, already actioned, expired, or same admin as requester.
+ *
+ * The status transition from "pending" to the decision is performed with a
+ * compare-and-set (findOneAndUpdate with status: "pending") so two admins
+ * cannot both review the same request. Whichever update runs first wins; the
+ * second finds no matching document and gets "already actioned".
  */
 export async function reviewApprovalRequest(
   input: ReviewApprovalInput
@@ -79,7 +84,6 @@ export async function reviewApprovalRequest(
   const request = await AdminApprovalRequest.findById(input.approvalRequestId);
 
   if (!request) throw new Error("Approval request not found");
-  if (request.status !== "pending") throw new Error(`Request already ${request.status}`);
   if (request.expiresAt < new Date()) {
     request.status = "expired";
     await request.save({ validateBeforeSave: false });
@@ -89,25 +93,34 @@ export async function reviewApprovalRequest(
     throw new Error("An admin cannot approve their own request");
   }
 
-  request.status = input.decision;
-  request.reviewedByAdminId = input.reviewingAdminId;
-  request.reviewedByAdminName = input.reviewingAdminName;
-  request.reviewNote = input.reviewNote;
-  request.reviewedAt = new Date();
-  await request.save({ validateBeforeSave: false });
+  const reviewed = await AdminApprovalRequest.findOneAndUpdate(
+    { _id: input.approvalRequestId, status: "pending" },
+    {
+      $set: {
+        status: input.decision,
+        reviewedByAdminId: input.reviewingAdminId,
+        reviewedByAdminName: input.reviewingAdminName,
+        reviewNote: input.reviewNote,
+        reviewedAt: new Date(),
+      },
+    },
+    { new: true, validateBeforeSave: false }
+  );
+
+  if (!reviewed) throw new Error(`Request already ${request.status}`);
 
   await AuditLog.create({
     action: `admin_approval_${input.decision}`,
     actor: input.reviewingAdminName,
     actorId: input.reviewingAdminId,
     entity: "AdminApprovalRequest",
-    targetId: String(request._id),
-    metadata: { originalAction: request.action, decision: input.decision, reviewNote: input.reviewNote },
+    targetId: String(reviewed._id),
+    metadata: { originalAction: reviewed.action, decision: input.decision, reviewNote: input.reviewNote },
   }).catch((err) =>
     logger.error({ err }, "[AdminApproval] audit log failed on review")
   );
 
-  return request;
+  return reviewed;
 }
 
 /**

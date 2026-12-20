@@ -156,10 +156,10 @@ router.use("/subjects", subjectAdminRoutes);
 router.use("/discipline-subject-maps", disciplineSubjectMapAdminRoutes);
 
 // Supervisor Agent — read-only administrative intelligence
-router.get("/agents", adminAgentLimiter, listAgents);
-router.post("/agents/supervisor/plan", adminAgentLimiter, agentRequestMiddleware, planAgentExecution);
-router.post("/agents/supervisor/execute", adminAgentLimiter, agentRequestMiddleware, executeAgentQuery);
-router.get("/agents/:agentId/summary", adminAgentLimiter, getAgentSummary);
+router.get("/agents", adminAgentLimiter, requirePermission("system.monitor"), listAgents);
+router.post("/agents/supervisor/plan", adminAgentLimiter, agentRequestMiddleware, requirePermission("system.monitor"), planAgentExecution);
+router.post("/agents/supervisor/execute", adminAgentLimiter, agentRequestMiddleware, requirePermission("system.monitor"), executeAgentQuery);
+router.get("/agents/:agentId/summary", adminAgentLimiter, requirePermission("system.monitor"), getAgentSummary);
 
 // System Health & RBAC Roles
 router.get("/system/health", requirePermission("system.monitor"), getSystemHealth);

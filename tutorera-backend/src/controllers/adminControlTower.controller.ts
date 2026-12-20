@@ -841,6 +841,12 @@ export const updateAdminUserRole = async (req: AuthRequest, res: Response): Prom
   const { userId } = req.params;
   const { adminRole, adminPermissions } = req.body;
 
+  // Prevent a caller from modifying their own admin role/permissions
+  if (userId === req.user?._id?.toString()) {
+    res.status(400).json({ success: false, message: "You cannot modify your own admin role or permissions." });
+    return;
+  }
+
   const target = await User.findById(userId);
   if (!target || target.role !== "admin") {
     res.status(404).json({ success: false, message: "Admin user not found" });
@@ -857,8 +863,27 @@ export const updateAdminUserRole = async (req: AuthRequest, res: Response): Prom
     return;
   }
 
-  target.adminRole = adminRole || target.adminRole;
-  if (adminPermissions) target.adminPermissions = adminPermissions;
+  // Validate every requested permission against the known permission list.
+  // Reject "*" unless the caller is super_admin — otherwise a non-super admin
+  // could grant wildcard access to another admin and escalate privileges.
+  if (adminPermissions) {
+    if (!Array.isArray(adminPermissions)) {
+      res.status(400).json({ success: false, message: "adminPermissions must be an array of permission strings." });
+      return;
+    }
+    const unknown = adminPermissions.filter((p: string) => !(ALL_PERMISSIONS as readonly string[]).includes(p));
+    if (unknown.length > 0) {
+      res.status(400).json({ success: false, message: `Unknown permission(s): ${unknown.join(", ")}.` });
+      return;
+    }
+    if (adminPermissions.includes("*") && callerRole !== "super_admin") {
+      res.status(403).json({ success: false, message: "Only a super administrator may grant the '*' wildcard permission." });
+      return;
+    }
+    target.adminPermissions = adminPermissions;
+  }
+
+  if (adminRole !== undefined) target.adminRole = adminRole;
   await target.save();
 
   await logAudit({
@@ -897,6 +922,19 @@ export const promoteUser = async (req: AuthRequest, res: Response): Promise<void
   if (adminRole && !VALID_ADMIN_ROLES.includes(adminRole)) {
     res.status(400).json({ success: false, message: `Invalid adminRole. Must be one of: ${VALID_ADMIN_ROLES.join(", ")}` });
     return;
+  }
+
+  // Validate every requested permission against the known permission list.
+  if (adminPermissions) {
+    if (!Array.isArray(adminPermissions)) {
+      res.status(400).json({ success: false, message: "adminPermissions must be an array of permission strings." });
+      return;
+    }
+    const unknown = adminPermissions.filter((p: string) => !(ALL_PERMISSIONS as readonly string[]).includes(p) && p !== "*");
+    if (unknown.length > 0) {
+      res.status(400).json({ success: false, message: `Unknown permission(s): ${unknown.join(", ")}.` });
+      return;
+    }
   }
 
   const target = await User.findById(id);

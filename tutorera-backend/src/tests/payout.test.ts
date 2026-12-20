@@ -21,7 +21,10 @@ jest.mock("../models/Booking.model", () => ({
   __esModule: true,
   default: {
     find: jest.fn(),
-    updateMany: jest.fn().mockResolvedValue({}),
+    updateMany: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+    countDocuments: jest.fn().mockReturnValue({
+      session: jest.fn().mockResolvedValue(0),
+    }),
   },
 }));
 
