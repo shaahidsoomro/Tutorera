@@ -3,6 +3,7 @@
 const mockSave = jest.fn().mockResolvedValue(undefined);
 const mockCreate = jest.fn();
 const mockFindById = jest.fn();
+const mockFindOneAndUpdate = jest.fn();
 const mockUpdateMany = jest.fn().mockResolvedValue({});
 const mockFind = jest.fn();
 
@@ -11,6 +12,7 @@ jest.mock("../models/AdminApprovalRequest.model", () => ({
   default: {
     create: mockCreate,
     findById: mockFindById,
+    findOneAndUpdate: mockFindOneAndUpdate,
     updateMany: mockUpdateMany,
     find: jest.fn().mockReturnValue({ sort: jest.fn().mockResolvedValue([]) }),
   },
@@ -77,6 +79,7 @@ describe("reviewApprovalRequest", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSave.mockResolvedValue(undefined);
+    mockFindOneAndUpdate.mockResolvedValue(undefined);
   });
 
   it("throws when request is not found", async () => {
@@ -118,29 +121,41 @@ describe("reviewApprovalRequest", () => {
   it("approves a valid request and saves it", async () => {
     const req = makePendingRequest();
     mockFindById.mockResolvedValue(req);
-    await reviewApprovalRequest({
+    const reviewed = { ...req, status: "approved", reviewedByAdminId: "admin-b", reviewedByAdminName: "Admin B", reviewNote: "Looks good", reviewedAt: new Date() };
+    mockFindOneAndUpdate.mockResolvedValue(reviewed);
+    const result = await reviewApprovalRequest({
       approvalRequestId: "req-1",
       reviewingAdminId: "admin-b",
       reviewingAdminName: "Admin B",
       decision: "approved",
       reviewNote: "Looks good",
     });
-    expect(req.status).toBe("approved");
-    expect(req.reviewedByAdminId).toBe("admin-b");
-    expect(mockSave).toHaveBeenCalled();
+    expect(result.status).toBe("approved");
+    expect(result.reviewedByAdminId).toBe("admin-b");
+    expect(mockFindOneAndUpdate).toHaveBeenCalledWith(
+      { _id: "req-1", status: "pending" },
+      expect.objectContaining({ $set: expect.objectContaining({ status: "approved" }) }),
+      expect.anything()
+    );
   });
 
   it("rejects a valid request and saves it", async () => {
     const req = makePendingRequest();
     mockFindById.mockResolvedValue(req);
-    await reviewApprovalRequest({
+    const reviewed = { ...req, status: "rejected", reviewedByAdminId: "admin-b", reviewedByAdminName: "Admin B", reviewNote: "Insufficient evidence", reviewedAt: new Date() };
+    mockFindOneAndUpdate.mockResolvedValue(reviewed);
+    const result = await reviewApprovalRequest({
       approvalRequestId: "req-1",
       reviewingAdminId: "admin-b",
       reviewingAdminName: "Admin B",
       decision: "rejected",
       reviewNote: "Insufficient evidence",
     });
-    expect(req.status).toBe("rejected");
-    expect(mockSave).toHaveBeenCalled();
+    expect(result.status).toBe("rejected");
+    expect(mockFindOneAndUpdate).toHaveBeenCalledWith(
+      { _id: "req-1", status: "pending" },
+      expect.objectContaining({ $set: expect.objectContaining({ status: "rejected" }) }),
+      expect.anything()
+    );
   });
 });

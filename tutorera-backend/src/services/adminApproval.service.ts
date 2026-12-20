@@ -3,13 +3,19 @@
 // Human-approval workflow for sensitive admin actions.
 // An action is submitted as a "pending" request and must be approved (or
 // rejected) by a DIFFERENT admin with the required permission before it runs.
-// The actual execution of the approved action is the caller's responsibility —
-// this service only manages the queue.
+// Once approved, the action is executed from the request payload by the
+// execution layer below.
 
+import mongoose from "mongoose";
 import AdminApprovalRequest, {
   type IAdminApprovalRequest,
 } from "../models/AdminApprovalRequest.model";
 import AuditLog from "../models/AuditLog.model";
+import AccountEnforcement from "../models/AccountEnforcement.model";
+import User from "../models/User.model";
+import SafetyCase from "../models/SafetyCase.model";
+import { hasPermission, Permission } from "../config/rbac";
+import { logAudit } from "../utils/logAudit";
 import logger from "../config/logger";
 
 const APPROVAL_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
@@ -32,6 +38,177 @@ export interface ReviewApprovalInput {
   decision: "approved" | "rejected";
   reviewNote?: string;
 }
+
+type ExecutionHandler = (payload: Record<string, unknown>, adminId: string, adminName: string) => Promise<void>;
+
+const permissionFor: Record<string, Permission> = {
+  "user.suspend": "users.suspend",
+  "user.ban": "users.ban",
+  "user.reinstate": "users.reinstate",
+  "user.delete": "users.delete",
+};
+
+function canManageTarget(adminRole: string | undefined, adminPermissions: string[] | undefined, target: { _id: { toString(): string }; role?: string; adminRole?: string }, permission: Permission): string | null {
+  if (!hasPermission(adminRole, adminPermissions, permission)) return "You do not have permission for this enforcement action.";
+  if (target._id.toString() === "self") return "You cannot moderate your own account.";
+  if (target.role === "admin" && adminRole !== "super_admin") return "Only a super administrator may moderate an administrator.";
+  return null;
+}
+
+async function executeUserSuspend(payload: Record<string, unknown>, adminId: string, adminName: string): Promise<void> {
+  const targetId = payload.targetId as string;
+  const reason = typeof payload.reason === "string" ? payload.reason.trim() : "";
+  const suspendedUntil = payload.suspendedUntil ? new Date(payload.suspendedUntil as string) : undefined;
+  const safetyCaseId = payload.safetyCaseId as string | undefined;
+
+  if (!targetId || !reason) throw new Error("user.suspend requires targetId and reason");
+
+  const target = await User.findById(targetId);
+  if (!target) throw new Error("Target user not found");
+  if (target.isDeleted || target.moderationStatus === "deleted") throw new Error("A deleted account cannot be changed.");
+  if (target.moderationStatus === "banned") throw new Error("This account is already banned.");
+
+  const now = new Date();
+  target.isActive = false;
+  target.moderationStatus = "suspended";
+  target.suspendedAt = now;
+  target.suspendedUntil = suspendedUntil;
+  target.bannedAt = undefined;
+  target.moderationReason = reason;
+  target.moderatedBy = new mongoose.Types.ObjectId(adminId);
+  target.sessionInvalidBefore = now;
+  await target.save({ validateBeforeSave: false });
+
+  const event = await AccountEnforcement.create({
+    user: target._id,
+    action: "suspended",
+    reason,
+    actor: new mongoose.Types.ObjectId(adminId),
+    safetyCase: safetyCaseId ? new mongoose.Types.ObjectId(safetyCaseId) : undefined,
+    suspendedUntil,
+    previousStatus: target.moderationStatus || "active",
+    resultingStatus: "suspended",
+  });
+
+  if (safetyCaseId) {
+    await SafetyCase.findByIdAndUpdate(safetyCaseId, {
+      status: "resolved",
+      actionTaken: "account_suspended",
+      resolutionSummary: reason,
+      resolvedAt: now,
+      assignedOfficer: new mongoose.Types.ObjectId(adminId),
+    });
+  }
+
+  await logAudit({
+    action: "account_suspended",
+    actor: adminName,
+    actorId: adminId,
+    entity: "User",
+    targetId: target._id.toString(),
+    targetName: target.name,
+    metadata: { reason, safetyCaseId, enforcementId: event._id.toString(), previousStatus: target.moderationStatus || "active", resultingStatus: "suspended", suspendedUntil },
+  });
+}
+
+async function executeUserBan(payload: Record<string, unknown>, adminId: string, adminName: string): Promise<void> {
+  const targetId = payload.targetId as string;
+  const reason = typeof payload.reason === "string" ? payload.reason.trim() : "";
+  const safetyCaseId = payload.safetyCaseId as string | undefined;
+
+  if (!targetId || !reason) throw new Error("user.ban requires targetId and reason");
+  if (!safetyCaseId) throw new Error("A safety case is required for a ban.");
+
+  const target = await User.findById(targetId);
+  if (!target) throw new Error("Target user not found");
+  if (target.isDeleted || target.moderationStatus === "deleted") throw new Error("A deleted account cannot be changed.");
+  if (target.moderationStatus === "banned") throw new Error("This account is already banned.");
+
+  const now = new Date();
+  target.isActive = false;
+  target.moderationStatus = "banned";
+  target.bannedAt = now;
+  target.suspendedAt = undefined;
+  target.suspendedUntil = undefined;
+  target.moderationReason = reason;
+  target.moderatedBy = new mongoose.Types.ObjectId(adminId);
+  target.sessionInvalidBefore = now;
+  await target.save({ validateBeforeSave: false });
+
+  const event = await AccountEnforcement.create({
+    user: target._id,
+    action: "banned",
+    reason,
+    actor: new mongoose.Types.ObjectId(adminId),
+    safetyCase: new mongoose.Types.ObjectId(safetyCaseId),
+    previousStatus: target.moderationStatus || "active",
+    resultingStatus: "banned",
+  });
+
+  await SafetyCase.findByIdAndUpdate(safetyCaseId, {
+    status: "resolved",
+    actionTaken: "account_banned",
+    resolutionSummary: reason,
+    resolvedAt: now,
+    assignedOfficer: new mongoose.Types.ObjectId(adminId),
+  });
+
+  await logAudit({
+    action: "account_banned",
+    actor: adminName,
+    actorId: adminId,
+    entity: "User",
+    targetId: target._id.toString(),
+    targetName: target.name,
+    metadata: { reason, safetyCaseId, enforcementId: event._id.toString(), previousStatus: target.moderationStatus || "active", resultingStatus: "banned" },
+  });
+}
+
+async function executeUserReinstate(payload: Record<string, unknown>, adminId: string, adminName: string): Promise<void> {
+  const targetId = payload.targetId as string;
+  const reason = typeof payload.reason === "string" ? payload.reason.trim() : "";
+
+  if (!targetId || !reason) throw new Error("user.reinstate requires targetId and reason");
+
+  const target = await User.findById(targetId);
+  if (!target) throw new Error("Target user not found");
+  if (target.moderationStatus !== "suspended") throw new Error("Only suspended accounts can be reinstated.");
+
+  const now = new Date();
+  target.isActive = true;
+  target.moderationStatus = "active";
+  target.suspendedAt = undefined;
+  target.suspendedUntil = undefined;
+  target.moderationReason = reason;
+  target.moderatedBy = new mongoose.Types.ObjectId(adminId);
+  target.sessionInvalidBefore = now;
+  await target.save({ validateBeforeSave: false });
+
+  const event = await AccountEnforcement.create({
+    user: target._id,
+    action: "reinstated",
+    reason,
+    actor: new mongoose.Types.ObjectId(adminId),
+    previousStatus: "suspended",
+    resultingStatus: "active",
+  });
+
+  await logAudit({
+    action: "account_reinstated",
+    actor: adminName,
+    actorId: adminId,
+    entity: "User",
+    targetId: target._id.toString(),
+    targetName: target.name,
+    metadata: { reason, enforcementId: event._id.toString(), previousStatus: "suspended", resultingStatus: "active" },
+  });
+}
+
+const EXECUTION_HANDLERS: Record<string, ExecutionHandler> = {
+  "user.suspend": executeUserSuspend,
+  "user.ban": executeUserBan,
+  "user.reinstate": executeUserReinstate,
+};
 
 /**
  * Submit a new approval request. An admin may not approve their own request.
@@ -119,6 +296,34 @@ export async function reviewApprovalRequest(
   }).catch((err) =>
     logger.error({ err }, "[AdminApproval] audit log failed on review")
   );
+
+  // Execute the approved action through the execution layer.
+  if (input.decision === "approved") {
+    const handler = EXECUTION_HANDLERS[reviewed.action];
+    if (handler) {
+      try {
+        await handler(reviewed.payload || {}, input.reviewingAdminId, input.reviewingAdminName);
+        await AuditLog.create({
+          action: `admin_approval_executed_${reviewed.action.replace(/\./g, "_")}`,
+          actor: input.reviewingAdminName,
+          actorId: input.reviewingAdminId,
+          entity: "AdminApprovalRequest",
+          targetId: String(reviewed._id),
+          metadata: { action: reviewed.action, targetEntity: reviewed.targetEntity, targetId: reviewed.targetId },
+        }).catch((err) => logger.error({ err }, "[AdminApproval] execution audit log failed"));
+      } catch (execErr) {
+        await AuditLog.create({
+          action: `admin_approval_execution_failed_${reviewed.action.replace(/\./g, "_")}`,
+          actor: input.reviewingAdminName,
+          actorId: input.reviewingAdminId,
+          entity: "AdminApprovalRequest",
+          targetId: String(reviewed._id),
+          metadata: { action: reviewed.action, error: execErr instanceof Error ? execErr.message : String(execErr) },
+        }).catch((err) => logger.error({ err }, "[AdminApproval] execution failure audit log failed"));
+        logger.error({ err: execErr }, `[AdminApproval] execution failed for request ${reviewed._id}`);
+      }
+    }
+  }
 
   return reviewed;
 }
