@@ -3,6 +3,7 @@ import http from "http";
 import mongoose from "mongoose";
 import connectDB from "./config/db";
 import { validateEnv } from "./config/env";
+import { initSentry } from "./config/sentry";
 import { initSocket } from "./utils/socket";
 import app from "./app";
 import { startProcessScheduler } from "./services/schedulerRuntime.service";
@@ -13,6 +14,9 @@ dotenv.config();
 // If this fails, the process exits immediately (see config/env.ts) instead
 // of starting in a broken state and failing confusingly later.
 validateEnv();
+
+// Initialize Sentry error tracking before the HTTP server starts.
+initSentry();
 
 const httpServer = http.createServer(app);
 

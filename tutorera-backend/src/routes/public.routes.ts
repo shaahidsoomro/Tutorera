@@ -34,7 +34,7 @@ router.get("/stats", async (_req, res) => {
     };
     const [visibleTutors, visiblePoliceVerified] = await Promise.all([
       TutorProfile.countDocuments(visibleTutorFilter),
-      TutorProfile.countDocuments({ ...visibleTutorFilter, policeCertificate: { $exists: true, $ne: "" } }),
+      TutorProfile.countDocuments({ ...visibleTutorFilter, policeVerificationStatus: "approved" }),
     ]);
 
     // The public pool contains only verified profiles, so this is 100 when

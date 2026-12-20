@@ -3,12 +3,11 @@ import mongoose from "mongoose";
 import logger from "./logger";
 
 // Pool size is tunable via environment so capacity can be adjusted without a
-// code change. Render Free allows 1 instance; a pool larger than the number of
-// concurrent requests it can handle just wastes Atlas connection quota.
-// Default: 5 connections — enough for a lightly-loaded single instance.
-// Raise MONGO_MAX_POOL_SIZE (e.g. 10) only after load-testing confirms Atlas
+// code change. Default: 10 connections — enough for a moderately-loaded
+// instance without exhausting Atlas connection quota on the free tier.
+// Raise MONGO_MAX_POOL_SIZE only after load-testing confirms Atlas
 // and the instance can absorb the extra connections without degrading.
-const maxPoolSize = Math.max(1, parseInt(process.env.MONGO_MAX_POOL_SIZE || "5", 10));
+const maxPoolSize = Math.max(1, parseInt(process.env.MONGO_MAX_POOL_SIZE || "10", 10));
 
 const connectDB = async (): Promise<void> => {
   try {
