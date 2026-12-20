@@ -31,13 +31,13 @@ describe("admin financial mutation integrity", () => {
   it("does not let a read-only analyst mutate payment state", async () => {
     const analyst = await loginAs("analyst", `finance-analyst-${Date.now()}`);
     const record = await booking();
-    await analyst.patch(`/api/v1/admin/bookings/${record._id}/payment`).send({ paymentStatus: "confirmed", paymentNote: "Bank receipt verified" }).expect(403);
+    await analyst.patch(`/api/v1/admin/bookings/${record._id}/payment`).send({ paymentStatus: "confirmed", paymentNote: "Bank receipt verified", paymentEvidenceReference: "TXN-12345678" }).expect(403);
   });
 
   it("preserves fee snapshots when finance confirms payment", async () => {
     const finance = await loginAs("finance", `finance-admin-${Date.now()}`);
     const record = await booking();
-    await finance.patch(`/api/v1/admin/bookings/${record._id}/payment`).send({ paymentStatus: "confirmed", paymentNote: "Bank receipt verified" }).expect(200);
+    await finance.patch(`/api/v1/admin/bookings/${record._id}/payment`).send({ paymentStatus: "confirmed", paymentNote: "Bank receipt verified", paymentEvidenceReference: "TXN-12345678" }).expect(200);
     const saved = await Booking.findById(record._id).lean();
     expect(saved?.platformFee).toBe(230);
     expect(saved?.tutorPayout).toBe(770);

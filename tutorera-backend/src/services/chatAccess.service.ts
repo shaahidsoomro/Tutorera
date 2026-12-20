@@ -26,5 +26,9 @@ export async function isConversationStudentEligible(studentId: Types.ObjectId | 
   const student = await User.findById(studentId)
     .select("role isActive isMinor parentConsentVerified dateOfBirth")
     .lean();
-  return !!student && student.role === "student" && isRealtimeStudentAllowed(student);
+  // A parent account may be the "student" on a parent-posted request/booking.
+  // Allow parents so they can chat about their child's lessons.
+  return !!student && student.isActive === true && student.role !== "pending"
+    && (student.role === "student" || student.role === "parent")
+    && isRealtimeStudentAllowed(student);
 }

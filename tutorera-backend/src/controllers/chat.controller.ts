@@ -137,13 +137,15 @@ export const getMyConversations = async (
   const role = req.user?.role;
   const { page = "1", limit = "20" } = req.query;
 
-  if (role !== "student" && role !== "tutor") {
+  if (role !== "student" && role !== "tutor" && role !== "parent") {
     res.status(403).json({ success: false, code: "CHAT_ROLE_NOT_ALLOWED" });
     return;
   }
-  const filter = role === "student"
-    ? { student: userId }
-    : { tutor: userId };
+  const filter = role === "parent"
+    ? { $or: [{ student: userId }, { tutor: userId }] }
+    : role === "student"
+      ? { student: userId }
+      : { tutor: userId };
 
   const pageNum = Math.max(1, parseInt(page as string) || 1);
   const limitNum = Math.min(50, Math.max(1, parseInt(limit as string) || 20));

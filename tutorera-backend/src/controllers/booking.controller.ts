@@ -440,10 +440,49 @@ export const acceptReschedule = async (req: AuthRequest, res: Response): Promise
   const { proposedStartAt, proposedEndAt, proposedBy } = booking.rescheduleProposal;
   const proposerId = proposedBy?.toString() ??
     (booking.student.toString() === userId?.toString() ? booking.tutor.toString() : booking.student.toString());
+  const oldStart = booking.scheduledStartAt;
+  const oldEnd = booking.scheduledEndAt;
+  const oldProposal = booking.rescheduleProposal ? { ...booking.rescheduleProposal } : undefined;
   booking.scheduledStartAt = proposedStartAt;
   booking.scheduledEndAt = proposedEndAt;
   booking.rescheduleProposal = undefined;
   await booking.save({ validateModifiedOnly: true });
+
+  // B7: Release the old BookedSlot and claim the new one so the old time
+  // cannot be double-booked and the new time is blocked.
+  const slot = await BookedSlot.findOne({ booking: booking._id });
+  if (slot) {
+    await BookedSlot.deleteOne({ _id: slot._id });
+    const newStartAt = proposedStartAt!;
+    const newEndAt = proposedEndAt!;
+    const date = new Date(newStartAt);
+    date.setUTCHours(0, 0, 0, 0);
+    const startTime = newStartAt.toISOString().slice(11, 16);
+    const endTime = newEndAt.toISOString().slice(11, 16);
+    const overlap = await BookedSlot.findOne({
+      tutor: booking.tutor,
+      $or: [
+        { startAt: { $lt: newEndAt }, endAt: { $gt: newStartAt } },
+        { startAt: { $exists: false }, date, startTime: { $lt: endTime }, endTime: { $gt: startTime } },
+      ],
+    });
+    if (!overlap) {
+      await BookedSlot.create([{
+        tutor: booking.tutor, student: booking.student, booking: booking._id,
+        date, startTime, endTime,
+        timezone: booking.timezone || "UTC",
+        startAt: newStartAt, endAt: newEndAt,
+      }]);
+    } else {
+      // New slot collides — revert the booking times and keep the proposal
+      booking.scheduledStartAt = oldStart;
+      booking.scheduledEndAt = oldEnd;
+      booking.rescheduleProposal = oldProposal;
+      await booking.save({ validateModifiedOnly: true });
+      res.status(409).json({ success: false, message: "The proposed time collides with an existing lesson slot." });
+      return;
+    }
+  }
   await sendNotification(req.app.get("io"), proposerId, {
     title: "Reschedule Accepted",
     message: `Your reschedule proposal was accepted. The session is now rescheduled.`,

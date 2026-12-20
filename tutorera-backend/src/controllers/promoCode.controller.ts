@@ -2,6 +2,7 @@ import { Response } from "express";
 import { AuthRequest } from "../types";
 import PromoCode from "../models/PromoCode.model";
 import PromoCodeRedemption from "../models/PromoCodeRedemption.model";
+import Booking from "../models/Booking.model";
 
 function computeDiscount(promo: { discountType: "percentage" | "fixed"; discountValue: number; maxDiscountAmount?: number }, amount: number): number {
   let discount = promo.discountType === "percentage" ? (amount * promo.discountValue) / 100 : promo.discountValue;
@@ -224,6 +225,24 @@ export const redeemPromoCode = async (req: AuthRequest, res: Response): Promise<
     return;
   }
 
+  let resolvedAmount = Number(amount);
+
+  // If a bookingId is supplied, the booking amount is authoritative — read
+  // server-side, never trust the client (M10). Verify the booking exists,
+  // belongs to the caller, and is in a redeemable state.
+  if (bookingId) {
+    const booking = await Booking.findOne({ _id: bookingId, student: userId });
+    if (!booking) {
+      res.status(404).json({ success: false, message: "Booking not found or does not belong to you." });
+      return;
+    }
+    if (booking.status !== "upcoming" && booking.status !== "ongoing") {
+      res.status(400).json({ success: false, message: "A promo code can only be applied to an upcoming or ongoing booking." });
+      return;
+    }
+    resolvedAmount = booking.studentTotal || booking.amount;
+  }
+
   const promoCode = await PromoCode.findOne({ code: String(code).trim().toUpperCase() });
   if (!promoCode) {
     res.status(404).json({ success: false, message: "Invalid promo code" });
@@ -242,7 +261,7 @@ export const redeemPromoCode = async (req: AuthRequest, res: Response): Promise<
     res.status(400).json({ success: false, message: "This promo code isn't valid for your account type" });
     return;
   }
-  if (amount < promoCode.minBookingAmount) {
+  if (resolvedAmount < promoCode.minBookingAmount) {
     res.status(400).json({ success: false, message: `This code requires a minimum booking amount of ${promoCode.minBookingAmount}` });
     return;
   }
@@ -255,15 +274,23 @@ export const redeemPromoCode = async (req: AuthRequest, res: Response): Promise<
     res.status(400).json({ success: false, message: "You've already used this promo code the maximum number of times" });
     return;
   }
+  // Don't redeem twice for the same booking (only when a bookingId was given)
+  if (bookingId) {
+    const existingForBooking = await PromoCodeRedemption.findOne({ promoCode: promoCode._id, booking: bookingId });
+    if (existingForBooking) {
+      res.status(400).json({ success: false, message: "A promo code has already been applied to this booking." });
+      return;
+    }
+  }
 
-  const discountAmount = computeDiscount(promoCode, amount);
-  const finalAmount = Math.round((amount - discountAmount) * 100) / 100;
+  const discountAmount = computeDiscount(promoCode, resolvedAmount);
+  const finalAmount = Math.round((resolvedAmount - discountAmount) * 100) / 100;
 
   const redemption = await PromoCodeRedemption.create({
     promoCode: promoCode._id,
     user: userId,
-    booking: bookingId || undefined,
-    originalAmount: amount,
+    booking: bookingId,
+    originalAmount: resolvedAmount,
     discountAmount,
     finalAmount,
     status: "applied",
@@ -272,5 +299,5 @@ export const redeemPromoCode = async (req: AuthRequest, res: Response): Promise<
   promoCode.redemptionCount += 1;
   await promoCode.save();
 
-  res.status(200).json({ success: true, discountAmount, finalAmount, redemption });
+  res.status(200).json({ success: true, discountAmount, finalAmount, redemption, bookingId });
 };

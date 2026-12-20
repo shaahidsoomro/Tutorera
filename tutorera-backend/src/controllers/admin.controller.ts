@@ -969,8 +969,19 @@ export const updateBookingStatus = async (
   booking.completedAt = updated.completedAt;
   if (status === "cancelled") await BookedSlot.deleteMany({ booking: booking._id });
   if (status === "completed") {
-    try { await syncStudentTutorRelationship(updated as any); }
-    catch (err) { console.error("[Booking] Could not update completed student-tutor relationship", err); }
+    try {
+      // B6: pass only ObjectId-typed fields; a populated Booking document has
+      // student/tutor as full User records, which breaks relationship queries.
+      await syncStudentTutorRelationship({
+        _id: updated._id,
+        student: (updated.student as { _id?: Types.ObjectId } | Types.ObjectId | null)?._id ?? updated.student,
+        tutor: (updated.tutor as { _id?: Types.ObjectId } | Types.ObjectId | null)?._id ?? updated.tutor,
+        status: updated.status,
+        updatedAt: updated.updatedAt,
+      } as any);
+    } catch (err) {
+      console.error("[Booking] Could not update completed student-tutor relationship", err);
+    }
   }
 
   await logAudit({

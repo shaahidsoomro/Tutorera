@@ -4,6 +4,7 @@ import FeeConfig from "../models/FeeConfig.model";
 import TaxConfig from "../models/TaxConfig.model";
 import { MARKETPLACE_FEES, calculateMarketplaceFees } from "../config/constants";
 import { convertAmount } from "./exchangeRate.service";
+import { roundMoney } from "../utils/money";
 
 export interface MarketplaceFeeQuote {
   subtotal: number;
@@ -68,17 +69,17 @@ export async function resolveMarketplaceFees(
     return quote;
   }
   const cap = config.maximumFee;
-  const charge = (rate: number) => Math.min(cap, Math.max(config.minimumFee, Math.round(amount * rate / 100)));
+  const charge = (rate: number) => roundMoney(Math.min(cap, Math.max(config.minimumFee, Math.round(amount * rate / 100))));
   const studentFee = charge(config.studentFeePercent);
   const tutorFee = charge(config.tutorFeePercent);
-  const tax = Math.round(tutorFee * config.taxPercent / 100);
-  const tutorNet = amount - tutorFee - tax;
+  const tax = roundMoney(Math.round(tutorFee * config.taxPercent / 100));
+  const tutorNet = roundMoney(amount - tutorFee - tax);
   if (tutorNet < 0) {
     throw Object.assign(new Error("Configured tutor fee and tax exceed the agreed amount."), { statusCode: 422 });
   }
   const quote = {
-    subtotal: amount, studentFee, tutorFee, tax,
-    studentTotal: amount + studentFee, tutorNet,
+    subtotal: roundMoney(amount), studentFee, tutorFee, tax,
+    studentTotal: roundMoney(amount + studentFee), tutorNet,
     currency: config.currency,
     feeConfig: { version: config.version, countryCode: config.countryCode, currency: config.currency,
       studentFeePercent: config.studentFeePercent, tutorFeePercent: config.tutorFeePercent,
@@ -112,13 +113,13 @@ export async function calculateFees(amount: number, currency: string, countryCod
   let amountUSD: number | undefined;
   try { amountUSD = Math.round(await convertAmount(amount, currency, "USD") * 100) / 100; } catch { /* analytics optional */ }
   return {
-    grossAmount: amount, currency: currency.toUpperCase(),
-    studentFeeRate: Number(cfg.studentFeePercent || 0), studentFee: quote.studentFee, studentTotal: quote.studentTotal,
-    platformFeeRate: Number(cfg.tutorFeePercent || 0), platformFee: quote.tutorFee,
-    taxRate: Number(cfg.taxPercent || 0), taxAmount: quote.tax,
+    grossAmount: roundMoney(amount), currency: currency.toUpperCase(),
+    studentFeeRate: Number(cfg.studentFeePercent || 0), studentFee: roundMoney(quote.studentFee), studentTotal: roundMoney(quote.studentTotal),
+    platformFeeRate: Number(cfg.tutorFeePercent || 0), platformFee: roundMoney(quote.tutorFee),
+    taxRate: Number(cfg.taxPercent || 0), taxAmount: roundMoney(quote.tax),
     taxType: taxCfg?.taxType || "unclassified",
-    tutorNet: quote.tutorNet, tutorFee: quote.tutorFee,
-    platformNet: quote.studentFee + quote.tutorFee,
+    tutorNet: roundMoney(quote.tutorNet), tutorFee: roundMoney(quote.tutorFee),
+    platformNet: roundMoney(quote.studentFee + quote.tutorFee),
     amountUSD,
   };
 }
@@ -128,12 +129,12 @@ export async function calculateFees(amount: number, currency: string, countryCod
 export function calculateFeesSync(amount: number, currency = "PKR"): FeeBreakdown {
   const quote = calculateMarketplaceFees(amount);
   return {
-    grossAmount: amount, currency: currency.toUpperCase(),
+    grossAmount: roundMoney(amount), currency: currency.toUpperCase(),
     studentFeeRate: MARKETPLACE_FEES.studentPlatformFeePercent,
-    studentFee: quote.studentFee, studentTotal: quote.studentTotal,
-    platformFeeRate: MARKETPLACE_FEES.tutorPlatformFeePercent, platformFee: quote.tutorFee,
-    taxRate: MARKETPLACE_FEES.taxRatePercent, taxAmount: quote.tax, taxType: "unclassified",
-    tutorNet: quote.tutorNet, tutorFee: quote.tutorFee, platformNet: quote.studentFee + quote.tutorFee,
+    studentFee: roundMoney(quote.studentFee), studentTotal: roundMoney(quote.studentTotal),
+    platformFeeRate: MARKETPLACE_FEES.tutorPlatformFeePercent, platformFee: roundMoney(quote.tutorFee),
+    taxRate: MARKETPLACE_FEES.taxRatePercent, taxAmount: roundMoney(quote.tax), taxType: "unclassified",
+    tutorNet: roundMoney(quote.tutorNet), tutorFee: roundMoney(quote.tutorFee), platformNet: roundMoney(quote.studentFee + quote.tutorFee),
   };
 }
 

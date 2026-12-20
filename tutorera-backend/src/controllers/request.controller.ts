@@ -1093,6 +1093,9 @@ export async function finalizeBidAcceptance(bidId: string, io: any, amountPaid?:
         schedule: request.schedule,
         teachingMode: request.teachingMode,
         isFirstSession: existingBookingsCount === 0,
+        // B8: carry the parent through on parent-posted requests so the
+        // booking is findable by the parent and the learner is known.
+        ...(request.learner ? { parent: request.student } : {}),
         // Payment already succeeded via the authorized payment gateway before this booking
         // was ever created — no manual confirmation step needed.
         paymentStatus: "confirmed",
@@ -1439,6 +1442,14 @@ export const rejectBid = async (req: AuthRequest, res: Response): Promise<void> 
 
   bid.status = "rejected";
   await bid.save();
+
+  // B4: If the request is awaiting payment (a bid was accepted and the student
+  // is paying), rejecting any bid leaves the request stuck in awaiting_payment
+  // forever. Reset it to receiving_offers so another bid can be accepted.
+  if (request.status === "awaiting_payment") {
+    request.status = "receiving_offers";
+    await request.save();
+  }
 
   if (request.isDirect && isTargetTutorDecline) {
     request.status = "cancelled";

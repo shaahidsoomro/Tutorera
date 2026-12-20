@@ -335,23 +335,25 @@ export const getFinanceReconciliation = async (req: AuthRequest, res: Response):
     RefundRequest.countDocuments({ status: "approved" }),
   ]);
 
-  // Reconciliation summary
+  // Reconciliation summary — sums are per-currency; amounts in different
+  // currencies are never combined into a single total (M8).
   const allBookings = await Booking.find({ paymentStatus: "confirmed" }).select("studentTotal subtotal tutorFee studentFee platformFee tax paymentStatus tutorNet currency").lean();
-  let totalGMV = 0;
-  let totalTutorNet = 0;
-  let totalPlatformGross = 0;
+  const totalsByCurrency: Record<string, { gmv: number; tutorNet: number; platformGross: number }> = {};
   // Gateway fees must come from real settlement statements; this API does not
   // know the provider fee and must not manufacture 2.9% + PKR 30.
   const totalEstimatedGatewayFees: number | null = null;
 
   for (const b of allBookings) {
-    if (b.paymentStatus === "confirmed") {
-      const gmv = b.studentTotal || b.subtotal || 0;
-      totalGMV += gmv;
-      totalTutorNet += b.tutorNet || 0;
-      totalPlatformGross += (b.studentFee || 0) + (b.tutorFee || b.platformFee || 0);
-
+    if (b.paymentStatus !== "confirmed") continue;
+    const currency = (b.currency || "USD").toUpperCase();
+    if (!totalsByCurrency[currency]) {
+      totalsByCurrency[currency] = { gmv: 0, tutorNet: 0, platformGross: 0 };
     }
+    const t = totalsByCurrency[currency];
+    const gmv = b.studentTotal || b.subtotal || 0;
+    t.gmv += gmv;
+    t.tutorNet += b.tutorNet || 0;
+    t.platformGross += (b.studentFee || 0) + (b.tutorFee || b.platformFee || 0);
   }
 
   res.json({
@@ -360,9 +362,7 @@ export const getFinanceReconciliation = async (req: AuthRequest, res: Response):
       unreconciledPaymentEvents,
       payoutsAwaitingVerification,
       approvedRefundsAwaitingSettlement,
-      totalGMV,
-      totalTutorNet,
-      totalPlatformGross,
+      totalsByCurrency,
       totalEstimatedGatewayFees,
       netPlatformSettlement: null, // unavailable until actual gateway settlement fees are supplied
       gatewayFeeEstimateAvailable: false,

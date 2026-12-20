@@ -309,7 +309,7 @@ export async function releaseExpiredPaymentHold(requestId: Types.ObjectId): Prom
       const selected = await Request.findOne({ _id: requestId, status: "awaiting_payment" }).select("acceptedOffer").session(session).lean();
       if (!selected) return;
       const stale = await Bid.findOneAndUpdate(
-        { request: requestId, ...(selected.acceptedOffer ? { _id: selected.acceptedOffer } : {}), status: "payment_pending", paymentOutcomeUnknown: { $ne: true }, checkoutStartedAt: { $exists: false }, paymentPendingExpiresAt: { $lte: new Date() } },
+        { request: requestId, ...(selected.acceptedOffer ? { _id: selected.acceptedOffer } : {}), status: "payment_pending", paymentOutcomeUnknown: { $ne: true }, paymentPendingExpiresAt: { $lte: new Date() } },
         { $set: { status: "submitted" }, $unset: { paymentPendingExpiresAt: "", paymentReservationId: "", paymentOutcomeUnknown: "" } },
         { new: true, session }
       );
