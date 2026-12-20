@@ -20,7 +20,7 @@ jobs:
     environment: frontend-production
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: e0f40de5e1f6ab0e29c9b1cb3f9a7102
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       NEXT_PUBLIC_API_URL: https://api.tutorera.ac.pk/api/v1
       NODE_OPTIONS: --max-old-space-size=6144
       WRANGLER_SEND_METRICS: false

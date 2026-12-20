@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 30
     environment: backend-production
     env:
-      CLOUDFLARE_ACCOUNT_ID: e0f40de5e1f6ab0e29c9b1cb3f9a7102
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       WRANGLER_SEND_METRICS: false
       SLACK_WEBHOOK_DEPLOY: ${{ secrets.SLACK_WEBHOOK_DEPLOY }}
@@ -44,6 +44,22 @@ jobs:
           cache-dependency-path: |
             tutorera-backend/package-lock.json
             cloudflare/backend/package-lock.json
+      - name: Sync secrets to Cloudflare Worker before deploy
+        working-directory: cloudflare/backend
+        run: |
+          sync_secret() {
+            local name="$1"; local value="$2"
+            if [ -n "$value" ]; then
+              echo "$value" | npx wrangler secret put "$name" --env production
+            fi
+          }
+          sync_secret MONGO_URI             "$MONGO_URI"
+          sync_secret JWT_SECRET            "$JWT_SECRET"
+          sync_secret CLOUDINARY_CLOUD_NAME "$CLOUDINARY_CLOUD_NAME"
+          sync_secret CLOUDINARY_API_KEY    "$CLOUDINARY_API_KEY"
+          sync_secret CLOUDINARY_API_SECRET "$CLOUDINARY_API_SECRET"
+          sync_secret EMAIL_USER            "$EMAIL_USER"
+          sync_secret EMAIL_PASS            "$EMAIL_PASS"
       - name: Require payment migration completed
         run: |
           node --input-type=module -e "import {requireSettings} from './scripts/ci/release-checks.mjs'; requireSettings(process.env,['CLOUDFLARE_API_TOKEN','GITHUB_SHA']);"
@@ -60,22 +76,6 @@ jobs:
       - name: Deploy to Cloudflare Workers (production)
         run: npm run deploy:production
         working-directory: cloudflare/backend
-      - name: Sync secrets to Cloudflare Worker
-        working-directory: cloudflare/backend
-        run: |
-          sync_secret() {
-            local name="$1"; local value="$2"
-            if [ -n "$value" ]; then
-              echo "$value" | npx wrangler secret put "$name" --env production
-            fi
-          }
-          sync_secret MONGO_URI             "$MONGO_URI"
-          sync_secret JWT_SECRET            "$JWT_SECRET"
-          sync_secret CLOUDINARY_CLOUD_NAME "$CLOUDINARY_CLOUD_NAME"
-          sync_secret CLOUDINARY_API_KEY    "$CLOUDINARY_API_KEY"
-          sync_secret CLOUDINARY_API_SECRET "$CLOUDINARY_API_SECRET"
-          sync_secret EMAIL_USER            "$EMAIL_USER"
-          sync_secret EMAIL_PASS            "$EMAIL_PASS"
       - name: Verify production health
         run: curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 10 https://api.tutorera.ac.pk/health/ready
       - name: Deployment success notification
