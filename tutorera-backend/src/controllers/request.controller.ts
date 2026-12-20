@@ -1004,7 +1004,7 @@ export const initiateAcceptBid = async (req: AuthRequest, res: Response): Promis
 // transactional booking-creation logic the old acceptBid used to run
 // synchronously — atomic accept guard, reject other bids, create the
 // booking (now with paymentStatus already "confirmed"), lock the slot.
-export async function finalizeBidAcceptance(bidId: string, io: any): Promise<void> {
+export async function finalizeBidAcceptance(bidId: string, io: any, amountPaid?: number): Promise<void> {
   const session = await mongoose.startSession();
 
   try {
@@ -1082,6 +1082,11 @@ export async function finalizeBidAcceptance(bidId: string, io: any): Promise<voi
         pricingUnit: bid.pricingUnit || "hour",
         sessionCount: 1,
         ...fees,
+        // studentTotal must reflect the amount the student actually paid
+        // (checkoutAmount after any promo discount), not the pre-discount
+        // fee-quote total. When a promo was applied, amountPaid is the
+        // discounted checkout amount; otherwise it equals fees.studentTotal.
+        studentTotal: amountPaid ?? fees.studentTotal,
         currency: bid.currency || request.currency,
         platformFee: fees.tutorFee + fees.tax,
         tutorPayout: fees.tutorNet,

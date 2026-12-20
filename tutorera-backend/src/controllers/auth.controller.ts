@@ -533,7 +533,12 @@ export const selectRole = async (req: AuthRequest, res: Response): Promise<void>
 
 // @desc    Logout user
 // @route   POST /api/auth/logout
-export const logout = async (req: Request, res: Response): Promise<void> => {
+export const logout = async (req: AuthRequest, res: Response): Promise<void> => {
+  // Revoke all existing sessions/tokens issued before logout so a stolen
+  // token cannot keep working after the user has logged out.
+  if (req.user?._id) {
+    await User.findByIdAndUpdate(req.user._id, { sessionInvalidBefore: new Date() });
+  }
   res.cookie("token", "", { expires: new Date(0), httpOnly: true });
   res.status(200).json({ success: true, message: "Logged out successfully" });
 };
@@ -632,6 +637,9 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
   }
 
   user.password = newPassword;
+  // Revoke all existing sessions/tokens issued before this password change
+  // so a stolen token cannot keep working after the password is rotated.
+  user.sessionInvalidBefore = new Date();
   await user.save();
 
   res.status(200).json({ success: true, message: "Password changed successfully" });
@@ -722,6 +730,8 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
   user.password = newPassword;
   user.resetPasswordToken = undefined;
   user.resetPasswordExpire = undefined;
+  // Revoke all existing sessions/tokens issued before this password reset
+  user.sessionInvalidBefore = new Date();
   await user.save();
 
   await logAudit({

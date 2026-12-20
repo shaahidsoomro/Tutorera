@@ -343,18 +343,11 @@ export const acceptOffer = async (req: AuthRequest, res: Response): Promise<void
       ]);
       if (!currentOffer || !currentRequest) { res.status(409).json({ success: false, code: "PAYMENT_RESERVATION_CHANGED", message: "This payment reservation changed. Contact support before retrying." }); return; }
 
-      // Record promo redemption as "reserved" until booking is confirmed via webhook
-      if (promoCodeDoc && promoDiscount > 0) {
-        await PromoCodeRedemption.create({
-          promoCode: promoCodeDoc._id,
-          user: req.user?._id,
-          originalAmount: feeQuote.studentTotal,
-          discountAmount: promoDiscount,
-          finalAmount: checkoutAmount,
-          status: "reserved",
-        });
-        await PromoCode.updateOne({ _id: promoCodeDoc._id }, { $inc: { redemptionCount: 1 } });
-      }
+      // Promo redemption is finalized by finalizePromoRedemption in the
+      // payment webhook once payment is confirmed. Creating a "reserved"
+      // redemption here would double-count and leave a "reserved" record
+      // forever if payment never settles. The checkout ledger already
+      // records the applied promo for getAppliedPromoForBasket to read.
 
       await logAudit({
         action: "offer_accept_checkout_started",

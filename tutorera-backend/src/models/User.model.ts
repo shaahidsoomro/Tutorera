@@ -48,7 +48,6 @@ const userSchema = new Schema<IUser>(
         "analyst",
         "country_admin",
       ],
-      default: "super_admin",
     },
     adminPermissions: [{ type: String }],
     allowedCountryCodes: [{ type: String, uppercase: true, trim: true }],

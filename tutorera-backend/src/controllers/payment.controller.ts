@@ -205,7 +205,7 @@ export const handleRapidGatewayWebhook = async (req: Request, res: Response): Pr
         const bidId = event.merchantTransactionId.slice("BID-".length);
         const io = req.app.get("io");
         try {
-          await finalizeBidAcceptance(bidId, io);
+          await finalizeBidAcceptance(bidId, io, event.amount);
         } catch (err: any) {
           if (!["BOOKING_SLOT_TAKEN", "INVALID_SCHEDULE", "BOOKING_REQUEST_UNAVAILABLE"].includes(err?.code) && !(err instanceof ParentBookingPolicyError) && err?.code !== 11000) throw err;
           logger.error({ err, bidId }, "Paid offer cannot reserve tutor slot; finance reconciliation required");

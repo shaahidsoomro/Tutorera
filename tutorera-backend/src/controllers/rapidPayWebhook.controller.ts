@@ -180,7 +180,7 @@ export const handleRapidPayWebhook = async (req: Request, res: Response): Promis
         if (basketId.startsWith("BID-")) {
           const bidId = basketId.slice("BID-".length);
           const io = req.app.get("io");
-          await finalizeBidAcceptance(bidId, io);
+          await finalizeBidAcceptance(bidId, io, expectedAmount);
           const appliedPromo = await getAppliedPromoForBasket(basketId);
           await recordPaymentLedger({
             providerTransactionId: basketId,

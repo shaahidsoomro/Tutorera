@@ -633,30 +633,109 @@ export const getFeeConfig = async (_req: AuthRequest, res: Response): Promise<vo
 };
 
 export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { studentFeePercent, tutorFeePercent, minimumFee, maximumFee, taxPercent, notes } = req.body;
-  const values = {
-    studentFeePercent: Number(studentFeePercent ?? 0),
-    tutorFeePercent: Number(tutorFeePercent ?? 20),
-    minimumFee: Number(minimumFee ?? 0),
-    maximumFee: Number(maximumFee ?? 5000),
-    taxPercent: Number(taxPercent ?? 15),
-  };
-  if (!Object.values(values).every(Number.isFinite) || values.studentFeePercent < 0 || values.studentFeePercent > 100 || values.tutorFeePercent < 0 || values.tutorFeePercent > 100 || values.taxPercent < 0 || values.taxPercent > 100 || values.minimumFee < 0 || values.maximumFee < values.minimumFee) {
-    res.status(400).json({ success: false, message: "Provide valid fee percentages and a maximum fee greater than or equal to the minimum fee." });
-    return;
+  const { countryCode = "GLOBAL", currency = "USD", studentFeePercent, tutorFeePercent, minimumFee, maximumFee, taxPercent, gatewayFeePercent, gatewayFixedFee, notes } = req.body;
+
+  // Build the update object from only the fields the caller provided, so
+  // missing fields keep their existing values instead of resetting to
+  // schema defaults. Numeric fields are validated when present.
+  const values: Record<string, unknown> = {};
+  if (studentFeePercent !== undefined) {
+    const v = Number(studentFeePercent);
+    if (!Number.isFinite(v) || v < 0 || v > 100) {
+      res.status(400).json({ success: false, message: "studentFeePercent must be a number between 0 and 100." });
+      return;
+    }
+    values.studentFeePercent = v;
   }
+  if (tutorFeePercent !== undefined) {
+    const v = Number(tutorFeePercent);
+    if (!Number.isFinite(v) || v < 0 || v > 100) {
+      res.status(400).json({ success: false, message: "tutorFeePercent must be a number between 0 and 100." });
+      return;
+    }
+    values.tutorFeePercent = v;
+  }
+  if (minimumFee !== undefined) {
+    const v = Number(minimumFee);
+    if (!Number.isFinite(v) || v < 0) {
+      res.status(400).json({ success: false, message: "minimumFee must be a non-negative number." });
+      return;
+    }
+    values.minimumFee = v;
+  }
+  if (maximumFee !== undefined) {
+    const v = Number(maximumFee);
+    if (!Number.isFinite(v) || v < 0) {
+      res.status(400).json({ success: false, message: "maximumFee must be a non-negative number." });
+      return;
+    }
+    values.maximumFee = v;
+  }
+  if (taxPercent !== undefined) {
+    const v = Number(taxPercent);
+    if (!Number.isFinite(v) || v < 0 || v > 100) {
+      res.status(400).json({ success: false, message: "taxPercent must be a number between 0 and 100." });
+      return;
+    }
+    values.taxPercent = v;
+  }
+  if (gatewayFeePercent !== undefined) {
+    const v = Number(gatewayFeePercent);
+    if (!Number.isFinite(v) || v < 0 || v > 100) {
+      res.status(400).json({ success: false, message: "gatewayFeePercent must be a number between 0 and 100." });
+      return;
+    }
+    values.gatewayFeePercent = v;
+  }
+  if (gatewayFixedFee !== undefined) {
+    const v = Number(gatewayFixedFee);
+    if (!Number.isFinite(v) || v < 0) {
+      res.status(400).json({ success: false, message: "gatewayFixedFee must be a non-negative number." });
+      return;
+    }
+    values.gatewayFixedFee = v;
+  }
+
+  // maximumFee must be >= minimumFee when both are provided; when only one
+  // is provided, compare against the existing active config for this market.
+  if (minimumFee !== undefined || maximumFee !== undefined) {
+    const existing = await FeeConfig.findOne({ countryCode, currency, isActive: true }).lean<{ minimumFee?: number; maximumFee?: number }>();
+    const effMin = minimumFee !== undefined ? (values.minimumFee as number) : existing?.minimumFee ?? 0;
+    const effMax = maximumFee !== undefined ? (values.maximumFee as number) : existing?.maximumFee ?? 5000;
+    if (effMax < effMin) {
+      res.status(400).json({ success: false, message: "maximumFee must be greater than or equal to minimumFee." });
+      return;
+    }
+  }
+
   const nextVersion = `2026.${Date.now().toString().slice(-4)}`;
   const session = await mongoose.startSession();
   let created: any;
   try {
     await session.withTransaction(async () => {
-      await FeeConfig.updateMany({ isActive: true }, { isActive: false }, { session });
-      [created] = await FeeConfig.create([{ version: nextVersion, countryCode: "GLOBAL", currency: "PKR", ...values, notes: notes || "Updated via Admin Console", isActive: true, updatedBy: req.user?._id }], { session });
+      // Only deactivate configs for this countryCode+currency — not every
+      // market's fees. Previously updateMany({ isActive: true }) deactivated
+      // every country's config and a single global PKR config was created,
+      // breaking non-PKR markets with FEE_CURRENCY_MISMATCH.
+      await FeeConfig.updateMany(
+        { countryCode, currency, isActive: true },
+        { isActive: false },
+        { session }
+      );
+      [created] = await FeeConfig.create([{
+        version: nextVersion,
+        countryCode,
+        currency,
+        ...values,
+        notes: notes || "Updated via Admin Console",
+        isActive: true,
+        updatedBy: req.user?._id,
+      }], { session });
     });
   } finally {
     await session.endSession();
   }
-  await logAudit({ action: "fee_config_updated", actor: req.user?.name || "Administrator", actorId: req.user?._id?.toString(), entity: "FeeConfig", targetId: created._id.toString(), metadata: { version: nextVersion, ...values } });
+  await logAudit({ action: "fee_config_updated", actor: req.user?.name || "Administrator", actorId: req.user?._id?.toString(), entity: "FeeConfig", targetId: created._id.toString(), metadata: { version: nextVersion, countryCode, currency, ...values } });
 
   res.json({ success: true, message: `Fee configuration updated to version ${nextVersion}`, config: created });
 };

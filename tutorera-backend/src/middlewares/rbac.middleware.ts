@@ -21,7 +21,8 @@ const VALID_ADMIN_ROLES: AdminRole[] = [
 
 /**
  * Middleware enforcing granular RBAC permissions.
- * Gracefully treats legacy role="admin" users as super_admin only when adminRole is absent.
+ * A role="admin" user without an explicit adminRole has no role-based
+ * permissions until one is assigned — there is no implicit super_admin.
  * Rejects requests with an invalid adminRole value.
  */
 export const requirePermission = (permission: Permission) => {
@@ -39,11 +40,12 @@ export const requirePermission = (permission: Permission) => {
       return;
     }
 
-    // Gracefully treat legacy role="admin" users as super_admin when adminRole is absent
-    const effectiveAdminRole: AdminRole = (req.user.adminRole as AdminRole) || "super_admin";
+    // No implicit super_admin: a role="admin" user without an explicit
+    // adminRole has no role-based permissions until one is assigned.
+    const effectiveAdminRole: AdminRole | undefined = req.user.adminRole as AdminRole | undefined;
 
     // Reject explicitly invalid adminRole values (prevents privilege escalation)
-    if (!VALID_ADMIN_ROLES.includes(effectiveAdminRole)) {
+    if (effectiveAdminRole !== undefined && !VALID_ADMIN_ROLES.includes(effectiveAdminRole)) {
       logger.warn(
         { userId: req.user._id, adminRole: req.user.adminRole, path: req.originalUrl },
         "RBAC: rejected request with unknown adminRole"
