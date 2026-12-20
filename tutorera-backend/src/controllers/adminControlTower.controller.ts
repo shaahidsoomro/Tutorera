@@ -646,6 +646,167 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
   res.json({ success: true, message: "Safety case resolved successfully." });
 };
 
+// @desc    Assign a safety case to an officer
+// @route   PATCH /api/admin/safety/cases/:id/assign
+// @access  Private (admin, safety.manage)
+export const assignSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { id } = req.params;
+  const { assignedOfficerId } = req.body;
+
+  const safetyCase = await SafetyCase.findById(id);
+  if (!safetyCase) {
+    res.status(404).json({ success: false, message: "Safety case not found" });
+    return;
+  }
+
+  if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
+    res.status(409).json({
+      success: false,
+      message: `Safety case already ${safetyCase.status} — cannot assign.`,
+    });
+    return;
+  }
+
+  if (!assignedOfficerId) {
+    safetyCase.assignedOfficer = undefined;
+    await safetyCase.save({ validateBeforeSave: false });
+    await logAudit({
+      action: "safety_case_unassigned",
+      actor: req.user?.name ?? "admin",
+      actorId: req.user?._id?.toString(),
+      entity: "SafetyCase",
+      targetId: safetyCase._id.toString(),
+    });
+    res.json({ success: true, message: "Safety case unassigned." });
+    return;
+  }
+
+  safetyCase.assignedOfficer = new mongoose.Types.ObjectId(assignedOfficerId);
+  await safetyCase.save({ validateBeforeSave: false });
+  await logAudit({
+    action: "safety_case_assigned",
+    actor: req.user?.name ?? "admin",
+    actorId: req.user?._id?.toString(),
+    entity: "SafetyCase",
+    targetId: safetyCase._id.toString(),
+    metadata: { assignedOfficerId },
+  });
+  res.json({ success: true, message: "Safety case assigned." });
+};
+
+// @desc    Add an internal note to a safety case
+// @route   POST /api/admin/safety/cases/:id/notes
+// @access  Private (admin, safety.manage)
+export const addSafetyCaseNote = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { id } = req.params;
+  const { text } = req.body;
+
+  const safetyCase = await SafetyCase.findById(id);
+  if (!safetyCase) {
+    res.status(404).json({ success: false, message: "Safety case not found" });
+    return;
+  }
+
+  if (!text || text.trim().length < 1) {
+    res.status(400).json({ success: false, message: "Note text is required." });
+    return;
+  }
+
+  safetyCase.internalNotes.push({
+    author: new mongoose.Types.ObjectId(req.user?._id),
+    text: text.trim(),
+    createdAt: new Date(),
+  });
+  await safetyCase.save({ validateBeforeSave: false });
+  await logAudit({
+    action: "safety_case_note_added",
+    actor: req.user?.name ?? "admin",
+    actorId: req.user?._id?.toString(),
+    entity: "SafetyCase",
+    targetId: safetyCase._id.toString(),
+    metadata: { notePreview: text.trim().slice(0, 80) },
+  });
+  res.json({ success: true, message: "Note added." });
+};
+
+// @desc    Update safety case status
+// @route   PATCH /api/admin/safety/cases/:id/status
+// @access  Private (admin, safety.manage)
+export const updateSafetyCaseStatus = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { id } = req.params;
+  const { status } = req.body;
+
+  const validStatuses = ["open", "under_investigation", "action_taken", "dismissed"] as const;
+  if (!validStatuses.includes(status as any)) {
+    res.status(400).json({ success: false, message: `Invalid status. Must be one of: ${validStatuses.join(", ")}.` });
+    return;
+  }
+
+  const safetyCase = await SafetyCase.findById(id);
+  if (!safetyCase) {
+    res.status(404).json({ success: false, message: "Safety case not found" });
+    return;
+  }
+
+  if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
+    res.status(409).json({
+      success: false,
+      message: `Safety case already ${safetyCase.status} — status cannot be changed.`,
+    });
+    return;
+  }
+
+  safetyCase.status = status;
+  await safetyCase.save({ validateBeforeSave: false });
+  await logAudit({
+    action: `safety_case_status_${status}`,
+    actor: req.user?.name ?? "admin",
+    actorId: req.user?._id?.toString(),
+    entity: "SafetyCase",
+    targetId: safetyCase._id.toString(),
+    metadata: { previousStatus: safetyCase.status, newStatus: status },
+  });
+  res.json({ success: true, message: `Safety case status updated to ${status}.` });
+};
+
+// @desc    Dismiss a safety case
+// @route   POST /api/admin/safety/cases/:id/dismiss
+// @access  Private (admin, safety.resolve)
+export const dismissSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { id } = req.params;
+  const { reason } = req.body;
+
+  const safetyCase = await SafetyCase.findById(id);
+  if (!safetyCase) {
+    res.status(404).json({ success: false, message: "Safety case not found" });
+    return;
+  }
+
+  if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
+    res.status(409).json({
+      success: false,
+      message: `Safety case already ${safetyCase.status} — cannot dismiss again.`,
+    });
+    return;
+  }
+
+  safetyCase.status = "dismissed";
+  safetyCase.resolutionSummary = reason ? reason.trim() : "Dismissed without further action.";
+  safetyCase.resolvedAt = new Date();
+  safetyCase.assignedOfficer = req.user?._id;
+  await safetyCase.save({ validateBeforeSave: false });
+
+  await logAudit({
+    action: "safety_case_dismissed",
+    actor: req.user?.name ?? "admin",
+    actorId: req.user?._id?.toString(),
+    entity: "SafetyCase",
+    targetId: safetyCase._id.toString(),
+    metadata: { reason: safetyCase.resolutionSummary },
+  });
+  res.json({ success: true, message: "Safety case dismissed." });
+};
+
 // @desc    List disputed bookings for finance triage
 // @route   GET /api/admin/disputes
 // @access  Private (admin, claims.read)

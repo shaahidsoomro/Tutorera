@@ -66,6 +66,10 @@ import {
   listSafetyCases,
   createSafetyCase,
   resolveSafetyCase,
+  assignSafetyCase,
+  addSafetyCaseNote,
+  updateSafetyCaseStatus,
+  dismissSafetyCase,
   getDisputedBookings,
   getFeeConfig,
   updateFeeConfig,
@@ -132,6 +136,10 @@ router.post("/safety/age-reviews/:id/close", requirePermission("safety.resolve")
 router.get("/safety/cases", requirePermission("safety.read"), listSafetyCases);
 router.post("/safety/cases", requirePermission("safety.create"), createSafetyCase);
 router.post("/safety/cases/:id/resolve", requirePermission("safety.resolve"), resolveSafetyCase);
+router.patch("/safety/cases/:id/assign", requirePermission("safety.update"), assignSafetyCase);
+router.post("/safety/cases/:id/notes", requirePermission("safety.update"), addSafetyCaseNote);
+router.patch("/safety/cases/:id/status", requirePermission("safety.update"), updateSafetyCaseStatus);
+router.post("/safety/cases/:id/dismiss", requirePermission("safety.resolve"), dismissSafetyCase);
 
 // Disputed Bookings (finance triage)
 router.get("/disputes", requirePermission("claims.read"), getDisputedBookings);
