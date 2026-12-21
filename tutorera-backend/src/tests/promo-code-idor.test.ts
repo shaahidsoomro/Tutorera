@@ -28,6 +28,7 @@ async function makeUser(role: "student" | "parent" | "tutor", suffix: string) {
     name: `${role[0].toUpperCase() + role.slice(1)} ${suffix}`,
     email: `${role}-${suffix}@promo-idor.test`,
     password: "password123",
+    ...(role === "student" ? { dateOfBirth: new Date("1995-01-01") } : {}),
     role,
     isActive: true,
   });

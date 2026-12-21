@@ -20,7 +20,7 @@ async function offering(status: "active" | "inactive" = "active") {
  await SchoolOffering.create({ _id: id, boardCode: "fbise", boardName: "FBISE", qualificationCode: "ssc", qualificationName: "SSC / Matric", classLevel: "Class 9", subjectRef: new mongoose.Types.ObjectId(), subject: "Mathematics", subjectDisplay: "Mathematics", approvalLevel: "Matric (9th & 10th)", status });
  return id;
 }
-async function user(role: "student" | "tutor") { return User.create({ name: role, email: `${new mongoose.Types.ObjectId()}@test.local`, password: "password123", role, isActive: true }); }
+async function user(role: "student" | "tutor") { return User.create({ name: role, email: `${new mongoose.Types.ObjectId()}@test.local`, password: "password123", ...(role === "student" ? { dateOfBirth: new Date("1995-01-01") } : {}), role, isActive: true }); }
 const payload = { subject: "Physics", level: "University / Degree", description: "Need help studying algebra", budget: 20, teachingMode: "online", schedule: "Evenings", countryCode: "PK" };
 
 describe("school catalogue marketplace integration", () => {
