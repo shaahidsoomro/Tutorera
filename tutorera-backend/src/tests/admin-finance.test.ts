@@ -38,7 +38,10 @@ describe("admin financial mutation integrity", () => {
     const finance = await loginAs("finance", `finance-admin-${Date.now()}`);
     const record = await booking();
     await recordPaymentLedger({ providerTransactionId: "TXN-12345678", eventType: "payment.succeeded", status: "succeeded", amount: 1000, currency: "PKR", bookingId: record._id.toString() });
-    await finance.patch(`/api/v1/admin/bookings/${record._id}/payment`).send({ paymentStatus: "confirmed", paymentNote: "Bank receipt verified", paymentEvidenceReference: "TXN-12345678" }).expect(200);
+    // Confirmation needs a second finance user: the first records it, another approves.
+    await finance.patch(`/api/v1/admin/bookings/${record._id}/payment`).send({ paymentStatus: "confirmed", paymentNote: "Bank receipt verified", paymentEvidenceReference: "TXN-12345678" }).expect(202);
+    const reviewer = await loginAs("finance", `finance-reviewer-${Date.now()}`);
+    await reviewer.post(`/api/v1/admin/bookings/${record._id}/payment/confirmation/review`).send({ decision: "approve", note: "Checked against gateway statement" }).expect(200);
     const saved = await Booking.findById(record._id).lean();
     expect(saved?.platformFee).toBe(230);
     expect(saved?.tutorPayout).toBe(770);

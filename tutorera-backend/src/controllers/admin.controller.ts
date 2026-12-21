@@ -569,6 +569,159 @@ export const getAllBookings = async (req: AuthRequest, res: Response): Promise<v
   res.status(200).json({ success: true, total, page: pageNum, bookings });
 };
 
+// Confirmation must match a successful gateway settlement recorded for this
+// booking and must pass the parent-policy checks. It runs when a confirmation is
+// requested and again when a second finance user approves it, so the approval
+// cannot rely on a reference that was never recorded.
+const assertPaymentConfirmable = async (booking: any, evidenceReference: string, session?: mongoose.ClientSession): Promise<void> => {
+  const settled = await PaymentLedger.exists({
+    booking: booking._id,
+    eventType: "payment.succeeded",
+    status: "succeeded",
+    providerTransactionId: evidenceReference,
+  }).session(session ?? null);
+  if (!settled) {
+    throw new ParentBookingPolicyError("PAYMENT_EVIDENCE_NOT_IN_LEDGER", "No successful gateway settlement matches this transaction reference for this booking. Check the reference against the payment provider before confirming.");
+  }
+  const student = booking.student as any;
+  if (!student) throw new ParentBookingPolicyError("STUDENT_ACCOUNT_UNAVAILABLE", "The student account is unavailable. Finance must reconcile the booking before payment confirmation.");
+  if (booking.request && booking.bid) {
+    await assertParentBookingPolicy({ student: student._id || student, request: booking.request, bid: booking.bid,
+      amount: booking.studentTotal, currency: booking.currency || "PKR", session });
+  } else {
+    // Legacy bookings without these links cannot prove a minor's exact
+    // guardian approval or spending authorization; do not infer it.
+    const account = await User.findById(student._id || student).select("role isMinor").session(session ?? null);
+    if (!account || !["student", "parent"].includes(account.role)) throw new ParentBookingPolicyError("STUDENT_ACCOUNT_UNAVAILABLE", "The student account is unavailable. Finance must reconcile the booking before payment confirmation.");
+    if (account.role === "student" && account.isMinor) throw new ParentBookingPolicyError("PARENT_POLICY_RECONCILIATION_REQUIRED", "This legacy booking is missing the request or offer needed to verify guardian approval.");
+  }
+};
+
+const mapConfirmationError = (error: unknown, res: Response): boolean => {
+  if (error instanceof ParentBookingPolicyError) {
+    res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
+    return true;
+  }
+  if ((error as { code?: string }).code === "FINANCIAL_STATE_CHANGED") {
+    res.status(409).json({ success: false, code: "FINANCIAL_STATE_CHANGED", message: "The booking changed while you were reviewing it. Refresh and try again." });
+    return true;
+  }
+  return false;
+};
+
+// First step of a confirmation: records the request without changing the
+// payment status. A different finance user must approve it.
+const requestPaymentConfirmation = async (req: AuthRequest, res: Response, booking: any, evidenceReference: string, note: string): Promise<void> => {
+  if (booking.paymentConfirmationRequest) {
+    res.status(409).json({ success: false, code: "PAYMENT_CONFIRMATION_PENDING", message: "A payment confirmation for this booking is already awaiting a second finance reviewer." });
+    return;
+  }
+  const requestedAt = new Date();
+  const session = await mongoose.startSession();
+  let updated: any = null;
+  try {
+    await session.withTransaction(async () => {
+      await assertPaymentConfirmable(booking, evidenceReference, session);
+      updated = await Booking.findOneAndUpdate(
+        { _id: booking._id, paymentStatus: booking.paymentStatus, paymentConfirmationRequest: { $exists: false } },
+        { $set: { paymentConfirmationRequest: { requestedBy: req.user?._id, requestedAt, evidenceReference, note } } },
+        { returnDocument: "after", session },
+      );
+      if (!updated) throw Object.assign(new Error("Financial state changed"), { code: "FINANCIAL_STATE_CHANGED" });
+      await logAudit({
+        action: "payment_confirmation_requested", actor: req.user?.name || "Admin", actorId: req.user?._id?.toString(),
+        entity: "Booking", targetId: booking._id.toString(), metadata: { evidenceReference, reason: note },
+      }, session);
+    });
+  } catch (error) {
+    if (mapConfirmationError(error, res)) return;
+    throw error;
+  } finally { await session.endSession(); }
+  res.status(202).json({ success: true, code: "PAYMENT_CONFIRMATION_PENDING_REVIEW", message: "Sent to a second finance user for review. The payment is not confirmed until they approve it.", booking: updated });
+};
+
+// @desc    Approve or reject a pending payment confirmation
+// @route   POST /api/admin/bookings/:id/payment/confirmation/review
+// @access  Private (payment.manage); the reviewer must differ from the requester
+export const reviewPaymentConfirmation = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { decision, note } = req.body as { decision: "approve" | "reject"; note: string };
+  const booking: any = await Booking.findById(req.params.id)
+    .populate("student", "name")
+    .populate("tutor", "name");
+  if (!booking) {
+    res.status(404).json({ success: false, message: "Booking not found" });
+    return;
+  }
+  const request = booking.paymentConfirmationRequest;
+  if (!request) {
+    res.status(409).json({ success: false, code: "NO_PENDING_PAYMENT_CONFIRMATION", message: "There is no payment confirmation awaiting review for this booking." });
+    return;
+  }
+  if (String(request.requestedBy) === String(req.user?._id)) {
+    res.status(403).json({ success: false, code: "SAME_REVIEWER", message: "A different finance user must review this confirmation." });
+    return;
+  }
+  // Only the exact request under review can be cleared or approved.
+  const guard = { _id: booking._id, "paymentConfirmationRequest.requestedAt": request.requestedAt };
+  const reviewer = { actor: req.user?.name || "Admin", actorId: req.user?._id?.toString() };
+
+  if (decision === "reject") {
+    const cleared = await Booking.findOneAndUpdate(guard, { $unset: { paymentConfirmationRequest: 1 } }, { returnDocument: "after" });
+    if (!cleared) {
+      res.status(409).json({ success: false, code: "FINANCIAL_STATE_CHANGED", message: "The confirmation changed while you were reviewing it. Refresh and try again." });
+      return;
+    }
+    await logAudit({ action: "payment_confirmation_rejected", ...reviewer, entity: "Booking", targetId: booking._id.toString(),
+      metadata: { requestedBy: String(request.requestedBy), reason: note } });
+    res.status(200).json({ success: true, code: "PAYMENT_CONFIRMATION_REJECTED", message: "Payment confirmation rejected.", booking: cleared });
+    return;
+  }
+
+  if (!["received", "disputed"].includes(booking.paymentStatus)) {
+    res.status(409).json({ success: false, message: `Payment cannot move from ${booking.paymentStatus} to confirmed.` });
+    return;
+  }
+  const session = await mongoose.startSession();
+  let confirmed: any = null;
+  try {
+    await session.withTransaction(async () => {
+      await assertPaymentConfirmable(booking, request.evidenceReference, session);
+      confirmed = await Booking.findOneAndUpdate(
+        { ...guard, paymentStatus: booking.paymentStatus },
+        {
+          $set: {
+            paymentStatus: "confirmed",
+            paymentConfirmedAt: booking.paymentConfirmedAt || new Date(),
+            paymentEvidenceReference: request.evidenceReference,
+            paymentNote: `${request.note} | Second reviewer: ${note}`,
+          },
+          $unset: { paymentConfirmationRequest: 1 },
+        },
+        { returnDocument: "after", session },
+      ).populate("student", "name").populate("tutor", "name");
+      if (!confirmed) throw Object.assign(new Error("Financial state changed"), { code: "FINANCIAL_STATE_CHANGED" });
+      await logAudit({
+        action: "payment_confirmed", ...reviewer, entity: "Booking", targetId: booking._id.toString(),
+        metadata: { amount: confirmed.amount, requestedBy: String(request.requestedBy), reviewedBy: reviewer.actorId, evidenceReference: request.evidenceReference },
+      }, session);
+    });
+  } catch (error) {
+    if (mapConfirmationError(error, res)) return;
+    throw error;
+  } finally { await session.endSession(); }
+
+  try {
+    const studentUser = await User.findById(confirmed.student?._id || confirmed.student).select("email");
+    if (studentUser) {
+      const { subject, html } = paymentConfirmedEmail(confirmed.student?.name || "Student", confirmed.tutor?.name || "Tutor", confirmed.amount);
+      await sendEmail({ to: studentUser.email, subject, html });
+    }
+  } catch (err) {
+    console.error("Failed to send payment confirmation email:", err);
+  }
+  res.status(200).json({ success: true, code: "PAYMENT_CONFIRMED", message: "Payment confirmed by second reviewer.", booking: confirmed });
+};
+
 // @desc    Update booking payment status
 // @route   PATCH /api/admin/bookings/:id/payment
 // @access  Private (admin)
@@ -616,23 +769,6 @@ export const updatePaymentStatus = async (
     res.status(404).json({ success: false, message: "Booking not found" });
     return;
   }
-  // A typed reference is not evidence on its own. Confirmation must match a
-  // successful gateway settlement that the payment webhook already recorded
-  // for this booking, so an admin cannot confirm money the provider never
-  // received by inventing a transaction ID.
-  if (paymentStatus === "confirmed") {
-    const settled = await PaymentLedger.exists({
-      booking: booking._id,
-      eventType: "payment.succeeded",
-      status: "succeeded",
-      providerTransactionId: String(paymentEvidenceReference).trim(),
-    });
-    if (!settled) {
-      res.status(409).json({ success: false, code: "PAYMENT_EVIDENCE_NOT_IN_LEDGER", message: "No successful gateway settlement matches this transaction reference for this booking. Check the reference against the payment provider before confirming." });
-      return;
-    }
-  }
-
   const previousFinancialState = { status: booking.status, paymentStatus: booking.paymentStatus, payoutStatus: booking.payoutStatus };
   const touchesPayout = payoutStatus !== undefined || payoutNote !== undefined || payoutSettlementReference !== undefined ||
     payoutSettlementMethod !== undefined || payoutEvidenceReference !== undefined;
@@ -665,6 +801,11 @@ export const updatePaymentStatus = async (
   }
   if (payoutStatus !== undefined && (booking.paymentStatus !== "confirmed" || booking.status !== "completed")) {
     res.status(409).json({ success: false, message: "A payout cannot change until student payment is confirmed." });
+    return;
+  }
+
+  if (paymentStatus === "confirmed") {
+    await requestPaymentConfirmation(req, res, booking, paymentEvidenceReference.trim(), paymentNote || "");
     return;
   }
 
@@ -703,20 +844,6 @@ export const updatePaymentStatus = async (
         const refundInReview = await RefundRequest.exists({ booking: booking!._id, status: "approved", settlementReference: { $exists: true } }).session(session);
         if (refundInReview) throw Object.assign(new Error("An external refund is awaiting review; the tutor payout must remain held."), { code: "REFUND_RECONCILIATION_PENDING" });
       }
-      if (paymentStatus === "confirmed") {
-        const student = booking!.student as any;
-        if (!student) throw new ParentBookingPolicyError("STUDENT_ACCOUNT_UNAVAILABLE", "The student account is unavailable. Finance must reconcile the booking before payment confirmation.");
-        if (booking!.request && booking!.bid) {
-          await assertParentBookingPolicy({ student: student._id || student, request: booking!.request, bid: booking!.bid,
-            amount: booking!.studentTotal, currency: booking!.currency || "PKR", session });
-        } else {
-          // Legacy bookings without these links cannot prove a minor's exact
-          // guardian approval or spending authorization; do not infer it.
-          const account = await User.findById(student._id || student).select("role isMinor").session(session);
-          if (!account || !["student", "parent"].includes(account.role)) throw new ParentBookingPolicyError("STUDENT_ACCOUNT_UNAVAILABLE", "The student account is unavailable. Finance must reconcile the booking before payment confirmation.");
-          if (account.role === "student" && account.isMinor) throw new ParentBookingPolicyError("PARENT_POLICY_RECONCILIATION_REQUIRED", "This legacy booking is missing the request or offer needed to verify guardian approval.");
-        }
-      }
       const updatedBooking = await Booking.findOneAndUpdate(
         { _id: booking!._id, ...previousFinancialState },
         { $set: changes },
@@ -733,10 +860,6 @@ export const updatePaymentStatus = async (
         metadata: { previousPaymentStatus: previousFinancialState.paymentStatus, paymentStatus: updatedBooking.paymentStatus,
           previousPayoutStatus: previousFinancialState.payoutStatus, payoutStatus: updatedBooking.payoutStatus,
           reason: paymentNote || payoutNote },
-      }, session);
-      if (paymentStatus === "confirmed") await logAudit({
-        action: "payment_confirmed", actor: req.user?.name || "Admin", actorId: req.user?._id?.toString(),
-        entity: "Booking", targetId: updatedBooking._id.toString(), metadata: { amount: updatedBooking.amount },
       }, session);
     });
   } catch (error) {
@@ -757,21 +880,6 @@ export const updatePaymentStatus = async (
   if (!transactionResult.booking) throw new Error("Financial update did not complete");
   booking = transactionResult.booking;
 
-  if (paymentStatus === "confirmed") {
-    try {
-      const studentUser = await User.findById(booking.student).select("email");
-      if (studentUser) {
-        const { subject, html } = paymentConfirmedEmail(
-          (booking.student as any)?.name || "Student",
-          (booking.tutor as any)?.name || "Tutor",
-          booking.amount
-        );
-        await sendEmail({ to: studentUser.email, subject, html });
-      }
-    } catch (err) {
-      console.error("Failed to send payment confirmation email:", err);
-    }
-  }
   if (payoutStatus === "paid") {
     await logAudit({
       action: "payout_marked_paid",

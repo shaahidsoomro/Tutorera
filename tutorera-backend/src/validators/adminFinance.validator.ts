@@ -18,3 +18,8 @@ export const updateAdminPaymentSchema = z.object({
   if (payoutChange && !value.payoutNote) context.addIssue({ code: "custom", path: ["payoutNote"], message: "A payout change reason of at least 8 characters is required." });
   if (value.payoutStatus === "processing" && (!value.payoutSettlementMethod || !value.payoutSettlementReference || !value.payoutEvidenceReference)) context.addIssue({ code: "custom", path: ["payoutSettlementReference"], message: "External payout method, transaction reference and evidence reference are required when recording a processing transfer." });
 });
+
+export const reviewPaymentConfirmationSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  note: z.string().trim().min(8, "A review note of at least 8 characters is required.").max(500),
+});

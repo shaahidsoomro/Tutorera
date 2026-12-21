@@ -45,6 +45,14 @@ export interface IBooking extends Document {
   paymentStatus: "pending" | "received" | "confirmed" | "failed" | "refunded" | "partially_refunded" | "chargeback" | "disputed";
   paymentConfirmedAt?: Date;
   paymentEvidenceReference?: string;
+  // Confirmation waiting for a second finance user. Set by the first admin and
+  // cleared when a different admin approves or rejects it.
+  paymentConfirmationRequest?: {
+    requestedBy: Types.ObjectId;
+    requestedAt: Date;
+    evidenceReference: string;
+    note: string;
+  };
   paymentNote?: string;
   payoutStatus: "pending" | "approved" | "processing" | "paid" | "failed" | "held";
   payoutNote?: string;
@@ -124,6 +132,15 @@ const bookingSchema = new Schema<IBooking>(
     },
     paymentNote: { type: String, default: "" },
     paymentEvidenceReference: { type: String, trim: true },
+    paymentConfirmationRequest: {
+      type: new Schema({
+        requestedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+        requestedAt: { type: Date, required: true },
+        evidenceReference: { type: String, required: true, trim: true },
+        note: { type: String, required: true, trim: true },
+      }, { _id: false }),
+      default: undefined,
+    },
     paymentConfirmedAt: { type: Date, index: true },
     payoutStatus: {
       type: String,
