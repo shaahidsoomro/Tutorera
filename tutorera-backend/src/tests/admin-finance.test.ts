@@ -22,7 +22,7 @@ describe("admin financial mutation integrity", () => {
 
   async function booking() {
     const [student, tutor] = await User.create([
-      { name: "Finance Student", email: `student-${Date.now()}@test.com`, password: "password123", role: "student" },
+      { name: "Finance Student", email: `student-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") },
       { name: "Finance Tutor", email: `tutor-${Date.now()}@test.com`, password: "password123", role: "tutor" },
     ]);
     return Booking.create({ student: student._id, tutor: tutor._id, amount: 1000, finalAgreedRate: 1000, pricingUnit: "hour", sessionCount: 1, subtotal: 1000, studentFee: 0, tutorFee: 200, tax: 30, studentTotal: 1000, tutorNet: 770, feeConfig: { version: "test" }, platformFee: 230, tutorPayout: 770, schedule: "Evening", teachingMode: "online", paymentStatus: "received", payoutStatus: "pending" });
@@ -75,7 +75,7 @@ describe("admin financial mutation integrity", () => {
   it("does not trust a payment-success URL for a different student or a pending booking", async () => {
     const record = await booking();
     const student = await User.findById(record.student);
-    const outsider = await User.create({ name: "Another Student", email: `other-${Date.now()}@test.com`, password: "password123", role: "student" });
+    const outsider = await User.create({ name: "Another Student", email: `other-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
     const studentAgent = request.agent(app);
     const outsiderAgent = request.agent(app);
     await studentAgent.post("/api/v1/auth/login").send({ email: student?.email, password: "password123" }).expect(200);
