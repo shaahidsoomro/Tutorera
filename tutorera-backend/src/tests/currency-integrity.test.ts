@@ -13,7 +13,7 @@ beforeAll(() => {
 
 async function user(role: "student" | "tutor" | "admin", adminRole?: "super_admin" | "growth") {
   const email = `currency-${role}-${Date.now()}-${Math.random()}@test.com`;
-  await User.create({ name: `Currency ${role}`, email, password: "password123", role, ...(adminRole ? { adminRole } : {}) });
+  await User.create({ name: `Currency ${role}`, email, password: "password123", role, ...(adminRole ? { adminRole } : {}), ...(role === "student" ? { dateOfBirth: new Date("1995-01-01") } : {}) });
   const agent = request.agent(app);
   await agent.post("/api/v1/auth/login").send({ email, password: "password123" }).expect(200);
   return agent;
@@ -22,7 +22,7 @@ async function user(role: "student" | "tutor" | "admin", adminRole?: "super_admi
 describe("settlement currency is never silently assumed", () => {
   it("returns each payout row in its own booking currency", async () => {
     const tutor = await User.create({ name: "Payout Tutor", email: `payout-tutor-${Date.now()}@test.com`, password: "password123", role: "tutor" });
-    const student = await User.create({ name: "Payout Student", email: `payout-student-${Date.now()}@test.com`, password: "password123", role: "student" });
+    const student = await User.create({ name: "Payout Student", email: `payout-student-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
     await Booking.create([
       { student: student._id, tutor: tutor._id, amount: 80, finalAgreedRate: 80, currency: "USD", subtotal: 80, studentTotal: 80, tutorNet: 62, tutorPayout: 62, feeConfig: { version: "test" }, schedule: "Weekly", teachingMode: "online", status: "completed", paymentStatus: "confirmed", payoutStatus: "paid" },
       { student: student._id, tutor: tutor._id, amount: 8000, finalAgreedRate: 8000, currency: "PKR", subtotal: 8000, studentTotal: 8000, tutorNet: 6240, tutorPayout: 6240, feeConfig: { version: "test" }, schedule: "Weekly", teachingMode: "online", status: "completed", paymentStatus: "confirmed", payoutStatus: "paid" },
@@ -42,8 +42,8 @@ describe("settlement currency is never silently assumed", () => {
 
   it("issues referral credit in the configured currency and snapshots it", async () => {
     await ReferralConfig.create({ referrerRewardAmount: 25, referredDiscountAmount: 30, currency: "AED", isActive: true });
-    const referrer = await User.create({ name: "Referrer", email: `ref-a-${Date.now()}@test.com`, password: "password123", role: "student" });
-    const referred = await User.create({ name: "Referred", email: `ref-b-${Date.now()}@test.com`, password: "password123", role: "student" });
+    const referrer = await User.create({ name: "Referrer", email: `ref-a-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
+    const referred = await User.create({ name: "Referred", email: `ref-b-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
     const code = `REF${Date.now().toString().slice(-6)}`;
     referrer.referralCode = code;
     await referrer.save();
@@ -76,8 +76,8 @@ describe("settlement currency is never silently assumed", () => {
 
   it("refuses to mix a second currency into an existing referral balance", async () => {
     const config = await ReferralConfig.create({ referrerRewardAmount: 10, referredDiscountAmount: 10, currency: "PKR", isActive: true });
-    const referrer = await User.create({ name: "Mixed Referrer", email: `mix-a-${Date.now()}@test.com`, password: "password123", role: "student" });
-    const referred = await User.create({ name: "Mixed Referred", email: `mix-b-${Date.now()}@test.com`, password: "password123", role: "student", referralCredit: 500, referralCreditCurrency: "USD" });
+    const referrer = await User.create({ name: "Mixed Referrer", email: `mix-a-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
+    const referred = await User.create({ name: "Mixed Referred", email: `mix-b-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01"), referralCredit: 500, referralCreditCurrency: "USD" });
     const code = `MIX${Date.now().toString().slice(-6)}`;
     referrer.referralCode = code;
     await referrer.save();
@@ -96,9 +96,9 @@ describe("settlement currency is never silently assumed", () => {
 
   it("groups admin referral totals per currency instead of summing them", async () => {
     await ReferralConfig.create({ referrerRewardAmount: 10, referredDiscountAmount: 10, currency: "USD", isActive: true });
-    const referrer = await User.create({ name: "Group Referrer", email: `grp-a-${Date.now()}@test.com`, password: "password123", role: "student" });
-    const legacyReferred = await User.create({ name: "Legacy Referred", email: `grp-b-${Date.now()}@test.com`, password: "password123", role: "student" });
-    const usdReferred = await User.create({ name: "Usd Referred", email: `grp-c-${Date.now()}@test.com`, password: "password123", role: "student" });
+    const referrer = await User.create({ name: "Group Referrer", email: `grp-a-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
+    const legacyReferred = await User.create({ name: "Legacy Referred", email: `grp-b-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
+    const usdReferred = await User.create({ name: "Usd Referred", email: `grp-c-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
     await Referral.create([
       { referrer: referrer._id, referred: legacyReferred._id, status: "credited", creditAmount: 200, creditCurrency: "PKR" },
       { referrer: referrer._id, referred: usdReferred._id, status: "credited", creditAmount: 10, creditCurrency: "USD" },
