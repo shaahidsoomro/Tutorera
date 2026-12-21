@@ -26,10 +26,10 @@ describe("A1: country scope cannot be bypassed through the query string", () => 
   it("rejects an unsupported route even when the query string contains a supported prefix", () => {
     const req = {
       user: countryAdmin,
-      query: { countryCode: "PK", x: "/bookings" },
+      query: { countryCode: "PK", x: "/users" },
       body: {},
       path: "/students",
-      originalUrl: "/api/v1/admin/students?countryCode=PK&x=/bookings",
+      originalUrl: "/api/v1/admin/students?countryCode=PK&x=/users",
     } as unknown as AuthRequest;
     const res = mockRes();
     const next = jest.fn() as unknown as NextFunction;
