@@ -307,6 +307,13 @@ describe("markPayoutFailed", () => {
       .rejects.toThrow("adminNote is required");
   });
 
+  it("refuses to fail a payout whose transfer was already initiated (money may have been sent)", async () => {
+    (TutorPayout.findOne as jest.Mock).mockResolvedValue({ ...mockPayout, state: "initiated", save: jest.fn().mockResolvedValue(undefined) });
+    await expect(markPayoutFailed({ transferRef: "PYOUT-TEST", adminId: tutorId.toString(), adminNote: "Bank refused" }))
+      .rejects.toThrow(/cannot be failed from state initiated/);
+    expect(Booking.updateMany).not.toHaveBeenCalled();
+  });
+
   it("returns bookings to payoutStatus=pending on failure", async () => {
     await markPayoutFailed({ transferRef: "PYOUT-TEST", adminId: tutorId.toString(), adminNote: "Bank refused" });
     expect(Booking.updateMany).toHaveBeenCalledWith(
