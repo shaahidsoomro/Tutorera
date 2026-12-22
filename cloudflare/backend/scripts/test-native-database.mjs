@@ -39,7 +39,7 @@ try {
       EMAIL_USER: "test-only", EMAIL_PASS: "test-only", GROQ_API_KEY: "test-only",
       GOOGLE_CLIENT_ID: "test-only", GOOGLE_CLIENT_SECRET: "test-only",
       RAPID_GATEWAY_MERCHANT_ID: "test-only-merchant", RAPID_GATEWAY_CLIENT_SECRET: "test-only-client-secret",
-      RAPID_GATEWAY_WEBHOOK_SECRET: "test-only-webhook-secret", RAPID_GATEWAY_BASE_URL: "https://secure.rapid-gateway.com",
+      RAPID_GATEWAY_WEBHOOK_SECRET: "test-only-webhook-secret-0123456789abcdef", RAPID_GATEWAY_BASE_URL: "https://secure.rapid-gateway.com",
     },
   }));
 
