@@ -67,7 +67,7 @@ describe("FE/BE-01: logout session invalidation", () => {
   // Fixing this for real requires either a server-side token blacklist/short
   // token lifetime with refresh tokens, or moving to cookie-only auth (the
   // single-strategy fix the audit recommended under FE-02).
-  it("KNOWN GAP: a bearer token issued before logout still authenticates after logout", async () => {
+  it("invalidates a bearer token issued before logout", async () => {
     const { agent, token } = await registerAndLoginAgent();
 
     await agent.post("/api/v1/auth/logout").expect(200);
@@ -75,9 +75,7 @@ describe("FE/BE-01: logout session invalidation", () => {
     const res = await request(app)
       .get("/api/v1/auth/me")
       .set("Authorization", `Bearer ${token}`)
-      .expect(200); // documents the gap — this SHOULD be 401 once FE-02 is resolved
-
-    expect(res.body.user.email).toBe(email);
+      .expect(401);
   });
 
   it("a suspended user is rejected even with a previously valid cookie", async () => {

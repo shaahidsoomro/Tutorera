@@ -43,8 +43,8 @@ describe("admin financial updates", () => {
     expect(row.studentTotal).toBeUndefined();
   });
   it.each([
-    [{ paymentStatus: "confirmed", payoutStatus: "approved" }, ["payment.manage"]],
-    [{ paymentStatus: "confirmed", payoutNote: "Change payout note" }, ["payment.manage"]],
+    [{ paymentStatus: "confirmed", paymentEvidenceReference: "gateway-ref-123", payoutStatus: "approved" }, ["payment.manage"]],
+    [{ paymentStatus: "confirmed", paymentEvidenceReference: "gateway-ref-123", payoutNote: "Change payout note" }, ["payment.manage"]],
     [{ paymentNote: "Change payment note", payoutStatus: "approved" }, ["payout.approve"]],
   ])("requires every permission when payment and payout fields are combined", async (body, permissions) => {
     const res = response();
@@ -59,7 +59,7 @@ describe("admin financial updates", () => {
     const original = new Date("2026-01-01T12:00:00Z");
     const booking = await Booking.create({ student: student._id, tutor: tutor._id, amount: 100, finalAgreedRate: 100, subtotal: 100, studentTotal: 100, tutorNet: 80, feeConfig: { tutorFeePercent: 20 }, schedule: "Monday", teachingMode: "online", paymentStatus: "disputed", paymentConfirmedAt: original });
     const res = response();
-    await updatePaymentStatus({ body: { paymentStatus: "confirmed" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, res as any);
+    await updatePaymentStatus({ body: { paymentStatus: "confirmed", paymentEvidenceReference: "gateway-ref-123" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, res as any);
     expect(res.status).toHaveBeenCalledWith(200);
     expect((await Booking.findById(booking.id))?.paymentConfirmedAt?.toISOString()).toBe(original.toISOString());
   });
@@ -71,7 +71,7 @@ describe("admin financial updates", () => {
     const update = jest.spyOn(Booking, "findOneAndUpdate").mockReturnValue({ populate: () => ({ populate: async () => null }) } as any);
     try {
       const res = response();
-      await updatePaymentStatus({ body: { paymentStatus: "confirmed" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, res as any);
+      await updatePaymentStatus({ body: { paymentStatus: "confirmed", paymentEvidenceReference: "gateway-ref-123" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, res as any);
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: "FINANCIAL_STATE_CHANGED" }));
       expect((await Booking.findById(booking.id))?.paymentStatus).toBe("received");
@@ -84,7 +84,7 @@ describe("admin financial updates", () => {
     const booking = await Booking.create({ student: student._id, tutor: tutor._id, amount: 100, finalAgreedRate: 100, subtotal: 100, studentTotal: 100, tutorNet: 80, feeConfig: { tutorFeePercent: 20 }, schedule: "Monday", teachingMode: "online", paymentStatus: "received" });
     const audit = jest.spyOn(AuditLog, "create").mockRejectedValueOnce(new Error("Audit unavailable") as never);
     try {
-      await expect(updatePaymentStatus({ body: { paymentStatus: "confirmed" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, response() as any)).rejects.toThrow("Audit unavailable");
+      await expect(updatePaymentStatus({ body: { paymentStatus: "confirmed", paymentEvidenceReference: "gateway-ref-123" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, response() as any)).rejects.toThrow("Audit unavailable");
       expect((await Booking.findById(booking.id))?.paymentStatus).toBe("received");
     } finally { audit.mockRestore(); }
   });
@@ -95,7 +95,7 @@ describe("admin financial updates", () => {
     const booking = await Booking.create({ student: student._id, tutor: tutor._id, amount: 100, finalAgreedRate: 100, subtotal: 100, studentTotal: 100, tutorNet: 80, feeConfig: { tutorFeePercent: 20 }, schedule: "Monday", teachingMode: "online", paymentStatus: "received" });
     await User.deleteOne({ _id: student._id });
     const res = response();
-    await updatePaymentStatus({ body: { paymentStatus: "confirmed" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, res as any);
+    await updatePaymentStatus({ body: { paymentStatus: "confirmed", paymentEvidenceReference: "gateway-ref-123" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, res as any);
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: "STUDENT_ACCOUNT_UNAVAILABLE" }));
     expect((await Booking.findById(booking.id))?.paymentStatus).toBe("received");
@@ -106,7 +106,7 @@ describe("admin financial updates", () => {
     const tutor = await User.create({ name: "Tutor", email: "tutor-minor@example.test", password: "password123", role: "tutor" });
     const booking = await Booking.create({ student: student._id, tutor: tutor._id, amount: 100, finalAgreedRate: 100, subtotal: 100, studentTotal: 100, tutorNet: 80, feeConfig: { tutorFeePercent: 20 }, schedule: "Monday", teachingMode: "online", paymentStatus: "received" });
     const res = response();
-    await updatePaymentStatus({ body: { paymentStatus: "confirmed" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, res as any);
+    await updatePaymentStatus({ body: { paymentStatus: "confirmed", paymentEvidenceReference: "gateway-ref-123" }, params: { id: booking.id }, user: { adminRole: "super_admin" } } as any, res as any);
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: "PARENT_POLICY_RECONCILIATION_REQUIRED" }));
     expect((await Booking.findById(booking.id))?.paymentStatus).toBe("received");

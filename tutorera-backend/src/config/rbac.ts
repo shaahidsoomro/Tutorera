@@ -77,12 +77,15 @@ export const ALL_PERMISSIONS = [
   "roles.manage",
   "audit.read",
   "system.monitor",
+  // Agent access is intentionally separate from general monitoring. Agent
+  // queries can expose platform-wide operational and audit aggregates.
+  "agent.manage",
 ] as const;
 
 export type Permission = (typeof ALL_PERMISSIONS)[number] | "*";
 
 export const ROLE_PERMISSIONS: Record<AdminRole, Permission[]> = {
-  super_admin: ["*"],
+  super_admin: ["*", "agent.manage"],
 
   marketplace_operations: [
     "request.read",

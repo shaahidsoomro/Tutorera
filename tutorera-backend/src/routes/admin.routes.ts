@@ -164,10 +164,10 @@ router.use("/subjects", subjectAdminRoutes);
 router.use("/discipline-subject-maps", disciplineSubjectMapAdminRoutes);
 
 // Supervisor Agent — read-only administrative intelligence
-router.get("/agents", adminAgentLimiter, requirePermission("system.monitor"), listAgents);
-router.post("/agents/supervisor/plan", adminAgentLimiter, agentRequestMiddleware, requirePermission("system.monitor"), planAgentExecution);
-router.post("/agents/supervisor/execute", adminAgentLimiter, agentRequestMiddleware, requirePermission("system.monitor"), executeAgentQuery);
-router.get("/agents/:agentId/summary", adminAgentLimiter, requirePermission("system.monitor"), getAgentSummary);
+router.get("/agents", adminAgentLimiter, requirePermission("agent.manage"), listAgents);
+router.post("/agents/supervisor/plan", adminAgentLimiter, agentRequestMiddleware, requirePermission("agent.manage"), planAgentExecution);
+router.post("/agents/supervisor/execute", adminAgentLimiter, agentRequestMiddleware, requirePermission("agent.manage"), executeAgentQuery);
+router.get("/agents/:agentId/summary", adminAgentLimiter, requirePermission("agent.manage"), getAgentSummary);
 
 // System Health & RBAC Roles
 router.get("/system/health", requirePermission("system.monitor"), getSystemHealth);
@@ -250,7 +250,9 @@ router.put("/referral-config", requirePermission("growth.manage"), updateReferra
 router.get("/tutor-ratings", requirePermission("tutor.read"), getTutorRatingsForAdmin);
 router.get("/approvals", requirePermission("system.monitor"), listApprovals);
 router.post("/approvals", requirePermission("system.monitor"), submitApproval);
-router.post("/approvals/:id/review", requirePermission("system.monitor"), reviewApproval);
+// Reviewing an approval is a governance mutation. Read-only monitoring roles
+// may inspect and submit requests, but cannot authorize the requested action.
+router.post("/approvals/:id/review", requirePermission("roles.manage"), reviewApproval);
 router.get("/student-ratings", requirePermission("student.read"), getAllStudentRatings);
 router.get("/student-ratings/:studentId", requirePermission("student.read"), getStudentRatings);
 
