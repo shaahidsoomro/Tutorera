@@ -45,6 +45,7 @@ function PaymentsContent() {
   const [statusFilter, setStatusFilter] = useState<string>(initialStatus);
   const [updating, setUpdating] = useState<string | null>(null);
   const [note, setNote] = useState<Record<string, string>>({});
+  const [evidence, setEvidence] = useState<Record<string, string>>({});
   const [selectedStatus, setSelectedStatus] = useState<Record<string, string>>({});
   const canManagePayments = user?.adminRole === "super_admin" || user?.adminPermissions?.includes("*") || user?.adminPermissions?.includes("payment.manage");
 
@@ -66,6 +67,9 @@ function PaymentsContent() {
       await api.patch(`/admin/bookings/${id}/payment`, {
         paymentStatus,
         paymentNote: note[id] || "",
+        // Confirmation is only accepted against a settlement the payment
+        // provider already recorded for this booking.
+        ...(paymentStatus === "confirmed" ? { paymentEvidenceReference: (evidence[id] || "").trim() } : {}),
       });
       setBookings(prev => prev.map(b => b._id === id ? { ...b, paymentStatus } : b));
       setSelectedStatus(prev => { const next = { ...prev }; delete next[id]; return next; });
@@ -257,6 +261,14 @@ function PaymentsContent() {
                               .filter(status => !["pending", "received", "confirmed", "refunded"].includes(status))
                               .map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
                           </select>
+                          {selectedStatus[booking._id] === "confirmed" && (
+                            <input
+                              value={evidence[booking._id] || ""}
+                              disabled={!canManagePayments}
+                              onChange={e => setEvidence(prev => ({ ...prev, [booking._id]: e.target.value }))}
+                              placeholder="Gateway transaction ID (8+ characters)"
+                              style={{ padding: '0.5rem', border: `1px solid ${UI_COLORS.border}`, borderRadius: '0.4rem', fontSize: '0.8rem', outline: 'none' }} />
+                          )}
                           <input
                             value={note[booking._id] || ""}
                             disabled={!canManagePayments}
@@ -266,7 +278,7 @@ function PaymentsContent() {
                           <button
                             type="button"
                             onClick={() => updatePayment(booking._id, selectedStatus[booking._id] || booking.paymentStatus)}
-                            disabled={updating === booking._id || !canManagePayments || !selectedStatus[booking._id] || (note[booking._id] || "").trim().length < 8}
+                            disabled={updating === booking._id || !canManagePayments || !selectedStatus[booking._id] || (note[booking._id] || "").trim().length < 8 || (selectedStatus[booking._id] === "confirmed" && (evidence[booking._id] || "").trim().length < 8)}
                             style={{ padding: '0.5rem', backgroundColor: updating === booking._id ? UI_COLORS.accentBright : C.accent, color: UI_COLORS.surface, border: 'none', borderRadius: '0.4rem', cursor: 'pointer', fontSize: '0.8rem', fontWeight: '600' }}>
                             {updating === booking._id ? "Saving..." : "Update Payment"}
                           </button>
