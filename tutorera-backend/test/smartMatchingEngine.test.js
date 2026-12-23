@@ -3,6 +3,13 @@ const assert = require("node:assert/strict");
 const { MatchingService } = require("../dist/services/matching.service");
 const { DEFAULT_MATCHING_CONFIG } = require("../dist/config/matchingConfig");
 
+// Marketplace eligibility is gated on admin-approved subject/level entries
+// (subjectEligibility / approvedSubjects), not self-declared `subjects`.
+const approved = (entries) => ({
+  subjectEligibility: entries.map(([subject, levels]) => ({ subject, levels, status: "approved" })),
+  approvedSubjects: entries.map(([subject]) => subject),
+});
+
 test("Bayesian rating formula calculates correct weighted score", () => {
   // Formula: (v / (v + m)) * R + (m / (v + m)) * C
   // With C = 4.85, m = 5
@@ -44,6 +51,7 @@ test("Home tuition requires mandatory police certificate verification", async ()
     policeCertificateVerified: false, // NOT verified
     teachingModes: ["home", "online"],
     subjects: ["Mathematics"],
+    ...approved([["Mathematics", ["O Level"]]]),
     levels: ["O Level"],
     curricula: ["Cambridge O/A Levels"],
     city: "Lahore",
@@ -84,6 +92,7 @@ test("Matching engine awards high compatibility score for matching credentials a
     policeCertificateVerified: true,
     teachingModes: ["online"],
     subjects: ["Physics", "Mathematics"],
+    ...approved([["Physics", ["A Level"]], ["Mathematics", ["O Level"]]]),
     levels: ["A Level", "O Level"],
     curricula: ["Cambridge O/A Levels"],
     city: "Islamabad",
@@ -128,6 +137,9 @@ test("Bidirectional synonym matching matches 'Math' request with 'Mathematics' t
     isVerified: true,
     teachingMode: "online",
     subjects: ["Mathematics", "Physics"],
+    // Admin approval is per exact subject: the synonym engine scores related
+    // subjects, but never substitutes for an approval of the requested subject.
+    ...approved([["Math", ["O-Level"]], ["Mathematics", ["O-Level"]], ["Physics", ["O-Level"]]]),
     levels: ["O-Level"],
     hourlyRate: 1800,
     currency: "PKR",
@@ -136,6 +148,12 @@ test("Bidirectional synonym matching matches 'Math' request with 'Mathematics' t
   const result = await MatchingService.calculateMatchScore(request, mathTutor);
   assert.ok(result.scoreBreakdown.subject >= 15, `Expected subject score >= 15, got ${result.scoreBreakdown.subject}`);
   assert.ok(result.reasons.some((r) => r.includes("Mathematics") || r.includes("Math") || r.includes("specialist") || r.includes("domain")));
+
+  // A synonym alone is not an approval: a tutor approved only for "Mathematics"
+  // is not eligible for a "Math" request.
+  const synonymOnlyTutor = { ...mathTutor, ...approved([["Mathematics", ["O-Level"]]]) };
+  const blocked = await MatchingService.calculateMatchScore(request, synonymOnlyTutor);
+  assert.equal(blocked.score, 0);
 });
 
 test("Monthly budget correctly converts hourly rate to monthly equivalent", async () => {
@@ -158,6 +176,7 @@ test("Monthly budget correctly converts hourly rate to monthly equivalent", asyn
     isVerified: true,
     teachingMode: "online",
     subjects: ["Computer Science"],
+    ...approved([["Computer Science", ["Intermediate"]]]),
     levels: ["Intermediate"],
     hourlyRate: 2000,
     currency: "PKR",
@@ -187,6 +206,7 @@ test("Home tuition gives 0 location score if tutor and student are in different 
     policeVerificationStatus: "approved",
     teachingMode: "in-person",
     subjects: ["Chemistry"],
+    ...approved([["Chemistry", ["Matric"]]]),
     levels: ["Matric"],
     city: "Lahore", // Different city!
     countryCode: "PK",
@@ -222,6 +242,7 @@ test("Ranked matches hydrate tutor profile fields and standard tiers", async () 
       isVerified: true,
       teachingMode: "online",
       subjects: ["English"],
+      ...approved([["English", ["Middle"]]]),
       levels: ["Middle"],
       hourlyRate: 1500,
       currency: "PKR",
