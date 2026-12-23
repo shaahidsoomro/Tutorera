@@ -616,6 +616,23 @@ export const updatePaymentStatus = async (
     res.status(404).json({ success: false, message: "Booking not found" });
     return;
   }
+  // A typed reference is not evidence on its own. Confirmation must match a
+  // successful gateway settlement that the payment webhook already recorded
+  // for this booking, so an admin cannot confirm money the provider never
+  // received by inventing a transaction ID.
+  if (paymentStatus === "confirmed") {
+    const settled = await PaymentLedger.exists({
+      booking: booking._id,
+      eventType: "payment.succeeded",
+      status: "succeeded",
+      providerTransactionId: String(paymentEvidenceReference).trim(),
+    });
+    if (!settled) {
+      res.status(409).json({ success: false, code: "PAYMENT_EVIDENCE_NOT_IN_LEDGER", message: "No successful gateway settlement matches this transaction reference for this booking. Check the reference against the payment provider before confirming." });
+      return;
+    }
+  }
+
   const previousFinancialState = { status: booking.status, paymentStatus: booking.paymentStatus, payoutStatus: booking.payoutStatus };
   const touchesPayout = payoutStatus !== undefined || payoutNote !== undefined || payoutSettlementReference !== undefined ||
     payoutSettlementMethod !== undefined || payoutEvidenceReference !== undefined;
