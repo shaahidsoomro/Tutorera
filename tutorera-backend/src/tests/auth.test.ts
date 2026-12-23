@@ -22,7 +22,7 @@ describe("FE/BE-01: logout session invalidation", () => {
   const password = "password123";
 
   async function registerAndLoginAgent() {
-    await User.create({ name: "Logout Test", email, password, role: "student" });
+    await User.create({ name: "Logout Test", email, password, role: "student", dateOfBirth: new Date("1995-01-01") });
 
     const agent = request.agent(app);
     const loginRes = await agent

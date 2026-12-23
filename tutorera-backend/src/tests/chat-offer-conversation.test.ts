@@ -10,7 +10,7 @@ import Conversation from "../models/Conversation.model";
 
 const tokenFor = (id: string) => jwt.sign({ id }, process.env.JWT_SECRET as string, { expiresIn: "1h" });
 async function makeUser(role: "student" | "tutor", suffix: string) {
-  const user = await User.create({ name: `${role} ${suffix}`, email: `${role}-${suffix}@offer-chat.test`, password: "password123", role, isActive: true });
+  const user = await User.create({ name: `${role} ${suffix}`, email: `${role}-${suffix}@offer-chat.test`, password: "password123", ...(role === "student" ? { dateOfBirth: new Date("1995-01-01") } : {}), role, isActive: true });
   return { user, token: tokenFor(user.id) };
 }
 async function seed(suffix: string, status = "submitted") {

@@ -29,7 +29,7 @@ async function makeUser(suffix: string) {
     name: `Student ${suffix}`,
     email: `student-${suffix}@notification-idor.test`,
     password: "password123",
-    role: "student",
+    role: "student", dateOfBirth: new Date("1995-01-01"),
     isActive: true,
   });
   return { user, token: tokenFor(user.id) };

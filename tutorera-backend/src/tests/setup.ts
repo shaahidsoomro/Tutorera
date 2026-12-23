@@ -3,6 +3,7 @@
 import { afterAll, afterEach, beforeAll, jest } from "@jest/globals";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
+import os from "node:os";
 
 // Ensure critical test environment variables are always defined across all test suites
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-key-at-least-32-chars-long";
@@ -35,7 +36,9 @@ beforeAll(async () => {
     instanceOpts: [{ launchTimeout: 60000 }],
   });
   const uri = replSet.getUri();
-  await mongoose.connect(uri);
+  // Driver >=7.6 loads `os` via dynamic import(), which fails inside Jest's vm sandbox and
+  // yields empty client metadata (handshake rejected). Supply it explicitly.
+  await mongoose.connect(uri, { runtimeAdapters: { os } } as mongoose.ConnectOptions);
   isolatedTestDb = mongoose.connection.db;
 }, 120000);
 

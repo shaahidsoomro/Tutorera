@@ -20,7 +20,11 @@ describe("runInfrastructureProbes", () => {
   beforeEach(() => jest.clearAllMocks());
 
   it("returns healthy overall when all probes pass", async () => {
+    // The memory probe reports degraded above 512 MB of heap; a long in-band
+    // Jest run can exceed that, so pin the heap to a representative value.
+    const memSpy = jest.spyOn(process, "memoryUsage").mockReturnValue({ rss: 0, heapTotal: 0, heapUsed: 100 * 1024 * 1024, external: 0, arrayBuffers: 0 });
     const report = await runInfrastructureProbes();
+    memSpy.mockRestore();
     expect(report.overallStatus).toBe("healthy");
     expect(report.probes.length).toBeGreaterThanOrEqual(3);
   });
