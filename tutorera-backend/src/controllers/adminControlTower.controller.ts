@@ -868,7 +868,21 @@ export const getFeeConfig = async (_req: AuthRequest, res: Response): Promise<vo
 };
 
 export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { countryCode = "GLOBAL", currency = "USD", studentFeePercent, tutorFeePercent, minimumFee, maximumFee, taxPercent, gatewayFeePercent, gatewayFixedFee, notes } = req.body;
+  const { studentFeePercent, tutorFeePercent, minimumFee, maximumFee, taxPercent, gatewayFeePercent, gatewayFixedFee, notes } = req.body;
+
+  // Resolve the market being edited. The admin fee page does not send
+  // countryCode/currency; it edits the config that getFeeConfig displays (the
+  // most recently updated active one), so default to that market instead of a
+  // fixed GLOBAL/USD, which would create a second active config in the wrong
+  // currency next to it. Explicit values always win.
+  const requestedCountry = typeof req.body.countryCode === "string" && req.body.countryCode.trim() ? req.body.countryCode.trim() : undefined;
+  const requestedCurrency = typeof req.body.currency === "string" && req.body.currency.trim() ? req.body.currency.trim().toUpperCase() : undefined;
+  const baseFilter: Record<string, unknown> = { isActive: true };
+  if (requestedCountry) baseFilter.countryCode = requestedCountry;
+  if (requestedCurrency) baseFilter.currency = requestedCurrency;
+  const base = await FeeConfig.findOne(baseFilter).sort("-updatedAt").lean();
+  const countryCode = requestedCountry ?? base?.countryCode ?? "GLOBAL";
+  const currency = requestedCurrency ?? base?.currency ?? "USD";
 
   // Build the update object from only the fields the caller provided, so
   // missing fields keep their existing values instead of resetting to
@@ -934,9 +948,8 @@ export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<
   // maximumFee must be >= minimumFee when both are provided; when only one
   // is provided, compare against the existing active config for this market.
   if (minimumFee !== undefined || maximumFee !== undefined) {
-    const existing = await FeeConfig.findOne({ countryCode, currency, isActive: true }).lean<{ minimumFee?: number; maximumFee?: number }>();
-    const effMin = minimumFee !== undefined ? (values.minimumFee as number) : existing?.minimumFee ?? 0;
-    const effMax = maximumFee !== undefined ? (values.maximumFee as number) : existing?.maximumFee ?? 5000;
+    const effMin = minimumFee !== undefined ? (values.minimumFee as number) : base?.minimumFee ?? 0;
+    const effMax = maximumFee !== undefined ? (values.maximumFee as number) : base?.maximumFee ?? 5000;
     if (effMax < effMin) {
       res.status(400).json({ success: false, message: "maximumFee must be greater than or equal to minimumFee." });
       return;
@@ -961,6 +974,19 @@ export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<
         version: nextVersion,
         countryCode,
         currency,
+        // Carry forward every rate the caller did not send, so a partial save
+        // never resets them to schema defaults.
+        ...(base && base.countryCode === countryCode && base.currency === currency
+          ? {
+              studentFeePercent: base.studentFeePercent,
+              tutorFeePercent: base.tutorFeePercent,
+              minimumFee: base.minimumFee,
+              maximumFee: base.maximumFee,
+              taxPercent: base.taxPercent,
+              gatewayFeePercent: base.gatewayFeePercent,
+              gatewayFixedFee: base.gatewayFixedFee,
+            }
+          : {}),
         ...values,
         notes: notes || "Updated via Admin Console",
         isActive: true,
