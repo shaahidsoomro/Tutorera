@@ -49,7 +49,7 @@
     "helmet": "^8.3.0",
     "hpp": "^0.2.3",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "9.12.3",
+    "mongoose": "9.7.2",
     "multer": "^2.1.1",
     "nodemailer": "^10.0.15",
     "pdfkit": "^0.19.1",
@@ -83,11 +83,5 @@
     "ts-jest": "^29.4.12",
     "ts-node": "^10.9.2",
     "typescript": "^6.0.3"
-  },
-  "overrides": {
-    "unzipper": "0.12.5",
-    "mongodb-memory-server-core": {
-      "mongodb": "7.5.0"
-    }
   }
 }
