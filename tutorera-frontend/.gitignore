@@ -21,6 +21,11 @@
 /.open-next/
 /_worker.js
 /.wrangler/
+/.next-e2e/
+
+# local e2e / Playwright run logs
+/next-e2e-*.log
+/playwright-*.log
 
 # production
 /build
