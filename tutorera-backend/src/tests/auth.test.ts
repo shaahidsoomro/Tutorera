@@ -22,7 +22,7 @@ describe("FE/BE-01: logout session invalidation", () => {
   const password = "password123";
 
   async function registerAndLoginAgent() {
-    await User.create({ name: "Logout Test", email, password, role: "student" });
+    await User.create({ name: "Logout Test", email, password, role: "student", dateOfBirth: new Date("1995-01-01") });
 
     const agent = request.agent(app);
     const loginRes = await agent
@@ -53,26 +53,15 @@ describe("FE/BE-01: logout session invalidation", () => {
     await agent.get("/api/v1/auth/me").expect(401);
   });
 
-  // ── Known gap, documented rather than silently missed ──────────────────
-  // protect() checks the Authorization: Bearer header BEFORE falling back to
-  // the cookie. logout() only clears the cookie — it does not (and, with
-  // stateless JWTs and no server-side blacklist, currently CANNOT) invalidate
-  // a bearer token that was already issued. So a client that saved the token
-  // from the login response (e.g. in localStorage, as the frontend currently
-  // does per FE-02) stays authenticated via that token for its full 7-day
-  // life, even after calling /auth/logout.
-  //
-  // This test intentionally asserts the CURRENT (concerning) behavior so a
-  // future fix shows up here as a passing improvement, not a silent gap.
-  // Fixing this for real requires either a server-side token blacklist/short
-  // token lifetime with refresh tokens, or moving to cookie-only auth (the
-  // single-strategy fix the audit recommended under FE-02).
-  it("invalidates a bearer token issued before logout", async () => {
+  // logout() records sessionInvalidBefore, and protect() rejects any token
+  // issued before that instant, so a bearer token saved before logout must
+  // no longer authenticate. (Previously a documented known gap, FE/BE-01.)
+  it("a bearer token issued before logout is rejected after logout", async () => {
     const { agent, token } = await registerAndLoginAgent();
 
     await agent.post("/api/v1/auth/logout").expect(200);
 
-    const res = await request(app)
+    await request(app)
       .get("/api/v1/auth/me")
       .set("Authorization", `Bearer ${token}`)
       .expect(401);

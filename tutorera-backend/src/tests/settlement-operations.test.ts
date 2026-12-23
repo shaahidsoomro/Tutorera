@@ -14,7 +14,7 @@ beforeAll(() => { process.env.JWT_SECRET = "test-secret-at-least-16-chars"; });
 let n = 0;
 async function createUser(role: "student" | "tutor" | "parent" | "admin", adminRole?: string) {
   const email = `settlement-${Date.now()}-${++n}@example.test`;
-  const user = await User.create({ name: `Settlement ${role}`, email, password: "password123", role, ...(adminRole ? { adminRole } : {}) });
+  const user = await User.create({ name: `Settlement ${role}`, email, password: "password123", role, ...(adminRole ? { adminRole } : {}), ...(role === "student" ? { dateOfBirth: new Date("1995-01-01") } : {}) });
   const agent = request.agent(app);
   await agent.post("/api/v1/auth/login").send({ email, password: "password123" }).expect(200);
   return { user, agent };
