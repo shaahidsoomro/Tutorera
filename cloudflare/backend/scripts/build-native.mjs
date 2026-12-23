@@ -31,6 +31,8 @@ await build({
     pdfkit: fileURLToPath(new URL("../../../tutorera-backend/node_modules/pdfkit/js/pdfkit.standalone.js", import.meta.url)),
     // Maintainer-provided warning-only implementation avoids depd's new Function.
     depd: fileURLToPath(new URL("../../../tutorera-backend/node_modules/depd/lib/browser/index.js", import.meta.url)),
+    // unzipper >=0.12 (exceljs dependency) requires this unconditionally for an unused S3 path.
+    "@aws-sdk/client-s3": fileURLToPath(new URL("./stubs/aws-sdk-client-s3.mjs", import.meta.url)),
   },
   define: { "process.env.NODE_ENV": '"production"' },
   banner: { js: 'import { createRequire as createNativeRequire } from "node:module"; const require = createNativeRequire("/bundle/worker.mjs"); const __dirname = "/bundle"; const __filename = "/bundle/worker.mjs";' },
