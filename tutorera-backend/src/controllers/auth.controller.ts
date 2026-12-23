@@ -642,7 +642,16 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
   user.sessionInvalidBefore = new Date();
   await user.save();
 
-  res.status(200).json({ success: true, message: "Password changed successfully" });
+  // Every earlier token is now revoked; issue a fresh session for this device
+  // (stamped strictly after the cut-off) so the caller is not logged out.
+  const token = generateToken(user._id.toString(), user.role, user.sessionInvalidBefore);
+  res.cookie("token", token, {
+    expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict" as const,
+  });
+  res.status(200).json({ success: true, message: "Password changed successfully", token });
 };
 
 // @desc    Request password reset OTP
