@@ -10,7 +10,7 @@ beforeAll(() => { process.env.JWT_SECRET = "meeting-test-secret-at-least-16-char
 
 const auth = (user: any) => ({ Authorization: `Bearer ${jwt.sign({ id: user._id.toString(), role: user.role }, process.env.JWT_SECRET!)}` });
 const makeUser = (name: string, role: "student" | "tutor" | "admin") =>
-  User.create({ name, email: `${name}@example.test`, password: "password123", role });
+  User.create({ name, email: `${name}@example.test`, password: "password123", role, ...(role === "student" ? { dateOfBirth: new Date("1995-01-01") } : {}) });
 const makeBooking = (student: any, tutor: any, paymentStatus: "confirmed" | "pending" = "confirmed") =>
   Booking.create({ student: student._id, tutor: tutor._id, amount: 1000, finalAgreedRate: 1000,
     subtotal: 1000, studentTotal: 1000, tutorNet: 800, feeConfig: { version: 1 },
