@@ -308,8 +308,10 @@ export async function releaseExpiredPaymentHold(requestId: Types.ObjectId): Prom
     await session.withTransaction(async () => {
       const selected = await Request.findOne({ _id: requestId, status: "awaiting_payment" }).select("acceptedOffer").session(session).lean();
       if (!selected) return;
+      // A started checkout may still settle at the gateway. Its hold is left
+      // for admin resolution (adminPaymentHolds) instead of being released here.
       const stale = await Bid.findOneAndUpdate(
-        { request: requestId, ...(selected.acceptedOffer ? { _id: selected.acceptedOffer } : {}), status: "payment_pending", paymentOutcomeUnknown: { $ne: true }, paymentPendingExpiresAt: { $lte: new Date() } },
+        { request: requestId, ...(selected.acceptedOffer ? { _id: selected.acceptedOffer } : {}), status: "payment_pending", paymentOutcomeUnknown: { $ne: true }, checkoutStartedAt: { $exists: false }, paymentPendingExpiresAt: { $lte: new Date() } },
         { $set: { status: "submitted" }, $unset: { paymentPendingExpiresAt: "", paymentReservationId: "", paymentOutcomeUnknown: "" } },
         { new: true, session }
       );

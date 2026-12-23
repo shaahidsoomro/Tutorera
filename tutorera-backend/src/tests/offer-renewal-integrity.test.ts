@@ -33,7 +33,7 @@ jest.mock("../services/paymentProvider.service", () => ({
 
 async function fixture(status: string, approved = true) {
   const suffix = `${Date.now()}-${Math.random()}`;
-  const student = await User.create({ name: "Student", email: `s-${suffix}@test.local`, password: "password123", phone: "03001234567", role: "student", isActive: true });
+  const student = await User.create({ name: "Student", email: `s-${suffix}@test.local`, password: "password123", phone: "03001234567", role: "student", dateOfBirth: new Date("1995-01-01"), isActive: true });
   const tutor = await User.create({ name: "Tutor", email: `t-${suffix}@test.local`, password: "password123", role: "tutor", isActive: true });
   await TutorProfile.create({ user: tutor._id, subjectEligibility: [{ subject: "Mathematics", levels: ["Matric"], status: approved ? "approved" : "rejected" }] });
   const requirement = await Request.create({ student: student._id, subject: "Mathematics", level: "Matric", description: "Need help with algebra.", budget: 1000, currency: "PKR", schedule: "Evenings", status: "open", teachingMode: "online", allowCounterOffers: true, expiresAt: new Date(Date.now() + 86400000) });

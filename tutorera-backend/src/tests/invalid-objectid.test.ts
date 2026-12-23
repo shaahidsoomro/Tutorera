@@ -27,7 +27,7 @@ describe("BE-09: malformed ObjectId in route params", () => {
   it("returns a safe 400 response", async () => {
     const email = "objectid-test@test.com";
     const password = "password123";
-    await User.create({ name: "ObjectId Test", email, password, role: "student" });
+    await User.create({ name: "ObjectId Test", email, password, role: "student", dateOfBirth: new Date("1995-01-01") });
 
     const agent = request.agent(app);
     await agent.post("/api/v1/auth/login").send({ email, password }).expect(200);

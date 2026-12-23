@@ -27,6 +27,7 @@ async function makeUser(role: "student" | "tutor", suffix: string) {
     name: `${role === "student" ? "Student" : "Tutor"} ${suffix}`,
     email: `${role}-${suffix}@offer-idor.test`,
     password: "password123",
+    ...(role === "student" ? { dateOfBirth: new Date("1995-01-01") } : {}),
     role,
     isActive: true,
   });
