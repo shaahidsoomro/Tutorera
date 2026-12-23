@@ -335,8 +335,10 @@ describe("Phase 6 — legacy unknown-age access controls", () => {
     expect(review.body.enforcementEnabled).toBe(true);
     expect((await User.findById(student._id))?.dateOfBirth).toBeUndefined();
     process.env.LEGACY_STUDENT_AGE_ENFORCEMENT = "false";
-    const oldBehavior = await request(app).get("/api/v1/payments/history").set(headers);
-    expect(oldBehavior.body.code).not.toBe("STUDENT_AGE_REVIEW_REQUIRED");
+    // The protect() age gate is no longer relaxed by the legacy flag: an
+    // unknown-age student stays blocked from protected routes.
+    const stillBlocked = await request(app).get("/api/v1/payments/history").set(headers).expect(403);
+    expect(stillBlocked.body.code).toBe("STUDENT_AGE_REVIEW_REQUIRED");
   });
 });
 
