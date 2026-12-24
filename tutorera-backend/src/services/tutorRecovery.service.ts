@@ -54,8 +54,12 @@ export interface CreateTutorRecoveryInput {
   source: TutorRecoverySource;
   /** Id of the refund request / dispute / claim that caused the recovery. Unique together with source. */
   sourceId: Id;
-  /** Defaults to the booking's full tutorPayout; may never exceed it. Major units, rounded to 2 dp. */
-  amountOwed?: number;
+  /**
+   * The amount refunded to the student (owner policy: the tutor repays the FULL refund, platform commission
+   * included, so this can exceed what the tutor received). Capped only by the booking's student total.
+   * Major units, rounded to 2 dp.
+   */
+  amountOwed: number;
   createdBy?: Id;
   note?: string;
   /** Pass the caller's session so the receivable is created atomically with the refund decision. */
@@ -75,13 +79,12 @@ export async function createTutorRecovery(input: CreateTutorRecoveryInput): Prom
   const bookingId = oid(input.bookingId);
   const sourceId = oid(input.sourceId);
 
-  const booking = await Booking.findById(bookingId).select("tutor tutorPayout currency payoutStatus").session(session ?? null);
+  const booking = await Booking.findById(bookingId).select("tutor studentTotal currency payoutStatus").session(session ?? null);
   if (!booking) throw new RecoveryError(404, "BOOKING_NOT_FOUND", "Booking not found");
 
   const existing = await TutorRecovery.findOne({ source: input.source, sourceId }).session(session ?? null);
   if (existing) {
-    const requested = input.amountOwed === undefined ? undefined : toCents(input.amountOwed);
-    if (String(existing.booking) !== String(bookingId) || (requested !== undefined && requested !== toCents(existing.amountOwed))) {
+    if (String(existing.booking) !== String(bookingId) || toCents(input.amountOwed) !== toCents(existing.amountOwed)) {
       throw new RecoveryError(409, "RECOVERY_SOURCE_CONFLICT", "A different recovery already exists for this source");
     }
     return { recovery: existing, created: false };
@@ -93,13 +96,13 @@ export async function createTutorRecovery(input: CreateTutorRecoveryInput): Prom
   const currency = (booking.currency || "").toUpperCase();
   if (!currency) throw new RecoveryError(409, "RECOVERY_CURRENCY_MISSING", "Booking has no currency");
 
-  const payoutC = toCents(booking.tutorPayout);
-  const owedRaw = input.amountOwed ?? booking.tutorPayout;
+  const refundableC = toCents(booking.studentTotal);
+  const owedRaw = input.amountOwed;
   if (!Number.isFinite(owedRaw)) throw new RecoveryError(400, "RECOVERY_AMOUNT_INVALID", "amountOwed must be a number");
   const owedC = toCents(owedRaw);
   if (owedC <= 0) throw new RecoveryError(400, "RECOVERY_AMOUNT_INVALID", "amountOwed must be greater than zero");
-  if (owedC > payoutC) {
-    throw new RecoveryError(400, "RECOVERY_AMOUNT_EXCEEDS_PAYOUT", "amountOwed cannot exceed the tutor payout of the booking");
+  if (owedC > refundableC) {
+    throw new RecoveryError(400, "RECOVERY_AMOUNT_EXCEEDS_REFUNDABLE", "amountOwed cannot exceed what the student paid for the booking");
   }
 
   const now = new Date();

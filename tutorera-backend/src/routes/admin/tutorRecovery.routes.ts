@@ -1,4 +1,4 @@
-import { Router, Response } from "express";
+import { Router, Response, NextFunction } from "express";
 import mongoose from "mongoose";
 import { AuthRequest } from "../../types";
 import { requirePermission } from "../../middlewares/rbac.middleware";
@@ -14,8 +14,16 @@ import {
 const router = Router();
 // protect + authorize("admin") is already applied by the parent admin router mounted at /admin/finance/tutor-recoveries.
 //
-// Write-off is a single-admin action (payment.manage): the repo's second-reviewer pattern exists only for payout
-// settlement and is not reused here. It needs a written reason and is fully audited + ledgered.
+// Write-off (the platform absorbing a loss) is restricted to the super_admin ROLE in addition to payment.manage
+// (owner decision); a permission grant alone is not enough. It needs a written reason and is audited + ledgered.
+// Cancel stays payment.manage.
+function requireSuperAdminRole(req: AuthRequest, res: Response, next: NextFunction): void {
+  if (req.user?.adminRole !== "super_admin") {
+    res.status(403).json({ success: false, code: "SUPER_ADMIN_REQUIRED", message: "Only a super admin can write off a tutor recovery." });
+    return;
+  }
+  next();
+}
 
 function actorOf(req: AuthRequest, res: Response): string | null {
   const id = req.user?._id?.toString();
@@ -61,7 +69,7 @@ router.get("/:id", requirePermission("payout.read"), async (req, res) => {
 });
 
 /** Platform absorbs the unrecovered balance. Body: { reason } (mandatory). */
-router.post("/:id/write-off", requirePermission("payment.manage"), async (req, res) => {
+router.post("/:id/write-off", requirePermission("payment.manage"), requireSuperAdminRole, async (req, res) => {
   const authReq = req as AuthRequest;
   const actor = actorOf(authReq, res);
   if (!actor) return;

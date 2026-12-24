@@ -3,6 +3,7 @@
  * transactions, conditional updates and unique indexes are real.
  */
 import mongoose from "mongoose";
+import { NotificationService } from "../services/notification.service";
 import User from "../models/User.model";
 import Booking from "../models/Booking.model";
 import TutorPayout from "../models/TutorPayout.model";
@@ -21,6 +22,10 @@ import {
 } from "../services/tutorRecovery.service";
 
 jest.mock("../utils/sendEmail", () => jest.fn().mockResolvedValue(undefined));
+
+let notify: jest.SpyInstance;
+beforeEach(() => { notify = jest.spyOn(NotificationService, "publishEvent").mockResolvedValue(undefined); });
+afterEach(() => { notify.mockRestore(); });
 
 let n = 0;
 async function makeUsers() {
@@ -44,7 +49,7 @@ async function booking(student: any, tutor: any, overrides: Record<string, unkno
 
 /** A paid booking the tutor has already been paid for, plus a receivable of `owed` against it. */
 async function receivable(student: any, tutor: any, owed: number, opts: { currency?: string; createdAt?: Date } = {}) {
-  const paid = await booking(student, tutor, { payoutStatus: "paid", currency: opts.currency ?? "USD", tutorPayout: Math.max(owed, 50) });
+  const paid = await booking(student, tutor, { payoutStatus: "paid", currency: opts.currency ?? "USD", studentTotal: Math.max(owed, 60), tutorPayout: 50 });
   const { recovery } = await createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: owed });
   if (opts.createdAt) await TutorRecovery.collection.updateOne({ _id: recovery._id }, { $set: { createdAt: opts.createdAt } });
   return recovery;
@@ -57,8 +62,8 @@ describe("createTutorRecovery", () => {
     const { student, tutor, admin } = await makeUsers();
     const paid = await booking(student, tutor, { payoutStatus: "paid" });
     const sourceId = new mongoose.Types.ObjectId();
-    const first = await createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId, createdBy: admin._id });
-    const again = await createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId, createdBy: admin._id });
+    const first = await createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId, amountOwed: 50, createdBy: admin._id });
+    const again = await createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId, amountOwed: 50, createdBy: admin._id });
     expect(first.created).toBe(true);
     expect(again.created).toBe(false);
     expect(String(again.recovery._id)).toBe(String(first.recovery._id));
@@ -70,7 +75,7 @@ describe("createTutorRecovery", () => {
     // The same source with a different amount is a conflict, never a second receivable.
     await expect(createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId, amountOwed: 10 })).rejects.toMatchObject({ code: "RECOVERY_SOURCE_CONFLICT" });
     // The same id under another source is a different receivable.
-    await createTutorRecovery({ bookingId: paid._id, source: "billing_dispute", sourceId });
+    await createTutorRecovery({ bookingId: paid._id, source: "billing_dispute", sourceId, amountOwed: 50 });
     expect(await TutorRecovery.countDocuments()).toBe(2);
   });
 
@@ -78,22 +83,24 @@ describe("createTutorRecovery", () => {
     const { student, tutor } = await makeUsers();
     const paid = await booking(student, tutor, { payoutStatus: "paid" });
     const sourceId = new mongoose.Types.ObjectId();
-    const results = await Promise.allSettled([1, 2, 3].map(() => createTutorRecovery({ bookingId: paid._id, source: "guarantee_claim", sourceId })));
+    const results = await Promise.allSettled([1, 2, 3].map(() => createTutorRecovery({ bookingId: paid._id, source: "guarantee_claim", sourceId, amountOwed: 50 })));
     expect(results.filter((r) => r.status === "fulfilled").length).toBeGreaterThanOrEqual(1);
     expect(await TutorRecovery.countDocuments()).toBe(1);
   });
 
-  it("only applies to processing/paid payouts and never beyond the booking's tutor payout; amounts are rounded", async () => {
+  it("only applies to processing/paid payouts; the amount is the full refund (not just the tutor payout) capped at the student total; rounded", async () => {
     const { student, tutor } = await makeUsers();
     const pending = await booking(student, tutor);
-    await expect(createTutorRecovery({ bookingId: pending._id, source: "manual", sourceId: new mongoose.Types.ObjectId() })).rejects.toMatchObject({ code: "RECOVERY_NOT_APPLICABLE", statusCode: 409 });
+    await expect(createTutorRecovery({ bookingId: pending._id, source: "manual", sourceId: new mongoose.Types.ObjectId(), amountOwed: 10 })).rejects.toMatchObject({ code: "RECOVERY_NOT_APPLICABLE", statusCode: 409 });
     const paid = await booking(student, tutor, { payoutStatus: "paid" });
-    await expect(createTutorRecovery({ bookingId: paid._id, source: "manual", sourceId: new mongoose.Types.ObjectId(), amountOwed: 50.01 })).rejects.toMatchObject({ code: "RECOVERY_AMOUNT_EXCEEDS_PAYOUT" });
+    await expect(createTutorRecovery({ bookingId: paid._id, source: "manual", sourceId: new mongoose.Types.ObjectId(), amountOwed: 60.01 })).rejects.toMatchObject({ code: "RECOVERY_AMOUNT_EXCEEDS_REFUNDABLE" });
+    // The tutor was paid 50 for a booking the student paid 60 for: the full 60 refund is recoverable.
+    expect((await createTutorRecovery({ bookingId: paid._id, source: "manual", sourceId: new mongoose.Types.ObjectId(), amountOwed: 60 })).recovery.amountOwed).toBe(60);
     await expect(createTutorRecovery({ bookingId: paid._id, source: "manual", sourceId: new mongoose.Types.ObjectId(), amountOwed: 0 })).rejects.toMatchObject({ code: "RECOVERY_AMOUNT_INVALID" });
     const { recovery } = await createTutorRecovery({ bookingId: paid._id, source: "manual", sourceId: new mongoose.Types.ObjectId(), amountOwed: 10.005 + 0.1 });
     expect(recovery.amountOwed).toBe(10.11);
     const processing = await booking(student, tutor, { payoutStatus: "processing" });
-    expect((await createTutorRecovery({ bookingId: processing._id, source: "manual", sourceId: new mongoose.Types.ObjectId() })).created).toBe(true);
+    expect((await createTutorRecovery({ bookingId: processing._id, source: "manual", sourceId: new mongoose.Types.ObjectId(), amountOwed: 20 })).created).toBe(true);
   });
 });
 
@@ -130,6 +137,7 @@ describe("recovery netting at the next payout", () => {
 
     const first = (await TutorPayout.findOne({ tutor: tutor._id }).lean())!;
     expect(first.totalAmount).toBe(0);
+    expect(first.state).toBe("completed"); // zero net: completed by the system, no two-reviewer flow
     expect(first.recoveryOffsetTotal).toBe(50);
     expect(await reload(rec._id)).toMatchObject({ amountRecovered: 50, status: "partially_recovered" });
 
@@ -249,13 +257,91 @@ describe("recovery netting at the next payout", () => {
 
   it("restores a partially recovered receivable to partially_recovered", async () => {
     const { student, tutor, admin } = await makeUsers();
-    const rec = await receivable(student, tutor, 80);
+    const rec = await receivable(student, tutor, 70);
+    await booking(student, tutor);
+    await createPayoutRequests(); // zero net: auto-completed, 50 recovered
+    const first = (await TutorPayout.findOne({ tutor: tutor._id }).lean())!;
+    expect(first.state).toBe("completed");
+    await booking(student, tutor);
+    await createPayoutRequests(); // offsets the remaining 20, net 30: normal flow
+    const second = (await TutorPayout.findOne({ tutor: tutor._id, _id: { $ne: first._id } }).lean())!;
+    expect(second).toMatchObject({ state: "requested", totalAmount: 30, recoveryOffsetTotal: 20 });
+    expect(await reload(rec._id)).toMatchObject({ amountRecovered: 70, status: "recovered" });
+    await markPayoutFailed({ transferRef: second.transferRef, adminId: admin.id, adminNote: "Wrong account details" });
+    expect(await reload(rec._id)).toMatchObject({ amountRecovered: 50, status: "partially_recovered" });
+  });
+});
+
+describe("zero-net batches complete automatically", () => {
+  it("completes a fully offset batch with the system actor, writes ledger/audit, notifies the tutor once; net > 0 keeps the normal flow", async () => {
+    const { student, tutor } = await makeUsers();
+    const rec = await receivable(student, tutor, 50);
+    const b = await booking(student, tutor);
+    await createPayoutRequests();
+
+    const payout = (await TutorPayout.findOne({ tutor: tutor._id }).lean())!;
+    expect(payout).toMatchObject({ state: "completed", totalAmount: 0, grossAmount: 50, recoveryOffsetTotal: 50, autoCompleted: true });
+    expect(payout.completedAt).toBeTruthy();
+    expect(payout.initiatedBy).toBeUndefined();
+    expect(payout.actionedBy).toBeUndefined();
+    expect(await Booking.findById(b._id)).toMatchObject({ payoutStatus: "paid", payoutSettlementMethod: "recovery_offset", payoutSettlementReference: payout.transferRef });
+    expect(await reload(rec._id)).toMatchObject({ status: "recovered", amountRecovered: 50 });
+    expect(await PaymentLedger.countDocuments({ eventType: "payout.recovery_offset" })).toBe(1);
+    expect(await PaymentLedger.findById(payout.ledgerEntry).lean()).toMatchObject({ eventType: "payout.completed", status: "succeeded", settlementStatus: "settled", tutorPayable: 0 });
+    expect(await AuditLog.countDocuments({ action: "payout_auto_completed_by_recovery", targetId: payout.transferRef })).toBe(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(String(tutor._id), "payout.applied_to_balance", expect.objectContaining({ relatedEntityId: payout.transferRef }));
+
+    // Nothing left to scan: a rerun creates nothing and notifies nobody.
+    await createPayoutRequests();
+    expect(await TutorPayout.countDocuments({ tutor: tutor._id })).toBe(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    // A completed zero batch cannot be failed (offsets are final).
+    const admin = await User.create({ name: "F", email: `z-${Date.now()}@test.com`, password: "password123", role: "admin", adminRole: "finance" });
+    await expect(markPayoutFailed({ transferRef: payout.transferRef, adminId: admin.id, adminNote: "Trying to fail it" })).rejects.toMatchObject({ code: "PAYOUT_NOT_FAILABLE" });
+  });
+
+  it("concurrent scans complete and notify exactly once", async () => {
+    const { student, tutor } = await makeUsers();
+    await receivable(student, tutor, 50);
+    await booking(student, tutor);
+    await Promise.all([createPayoutRequests(), createPayoutRequests(), createPayoutRequests()]);
+    expect(await TutorPayout.countDocuments({ tutor: tutor._id, state: "completed" })).toBe(1);
+    expect(await PaymentLedger.countDocuments({ eventType: "payout.recovery_offset" })).toBe(1);
+    expect(await AuditLog.countDocuments({ action: "payout_auto_completed_by_recovery" })).toBe(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("net > 0 is unchanged: requested, no notification", async () => {
+    const { student, tutor } = await makeUsers();
+    await receivable(student, tutor, 20);
     await booking(student, tutor);
     await createPayoutRequests();
-    const first = (await TutorPayout.findOne({ tutor: tutor._id }).lean())!;
-    expect(await reload(rec._id)).toMatchObject({ amountRecovered: 50 });
-    await markPayoutFailed({ transferRef: first.transferRef, adminId: admin.id, adminNote: "Wrong account details" });
+    expect(await TutorPayout.findOne({ tutor: tutor._id }).lean()).toMatchObject({ state: "requested", totalAmount: 30 });
+    expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+describe("minimum payout threshold is checked on the gross amount, before offsets", () => {
+  it("batches a tutor whose gross clears the minimum even if offsets zero it; defers one below the minimum without touching receivables", async () => {
+    const { student, tutor } = await makeUsers();
+    const rec = await receivable(student, tutor, 3000, { currency: "PKR" });
+    await booking(student, tutor, { currency: "PKR", tutorPayout: 2000, studentTotal: 2000 }); // below the PKR 2500 minimum
+    expect((await createPayoutRequests()).skippedBelowThreshold).toBe(1);
+    expect(await TutorPayout.countDocuments()).toBe(0);
     expect(await reload(rec._id)).toMatchObject({ amountRecovered: 0, status: "open" });
+
+    await booking(student, tutor, { currency: "PKR", tutorPayout: 2600, studentTotal: 2600 }); // gross now 4600 >= 2500
+    await createPayoutRequests();
+    expect(await TutorPayout.findOne({ tutor: tutor._id }).lean()).toMatchObject({ grossAmount: 4600, recoveryOffsetTotal: 3000, totalAmount: 1600, state: "requested" });
+
+    // Gross 2600 (>= minimum) against a larger receivable: batched, net 0, auto-completed.
+    const other = await makeUsers();
+    await receivable(other.student, other.tutor, 5000, { currency: "PKR" });
+    await booking(other.student, other.tutor, { currency: "PKR", tutorPayout: 2600, studentTotal: 2600 });
+    await createPayoutRequests();
+    expect(await TutorPayout.findOne({ tutor: other.tutor._id }).lean()).toMatchObject({ grossAmount: 2600, totalAmount: 0, state: "completed" });
   });
 });
 
@@ -264,12 +350,13 @@ describe("write-off and cancel", () => {
     const { student, tutor, admin } = await makeUsers();
     const rec = await receivable(student, tutor, 80);
     await booking(student, tutor);
-    await createPayoutRequests();
-    const batch = (await TutorPayout.findOne({ tutor: tutor._id }).lean())!;
+    await createPayoutRequests(); // zero net -> completed; 50 recovered, 30 outstanding
 
-    // An unsettled batch still holds an offset: it could fail and hand the money back.
+    // Defence in depth: an unsettled batch that still holds an offset blocks the write-off.
+    const inflight = await TutorPayout.create({ transferRef: "PYOUT-INFLIGHT-TEST", tutor: tutor._id, bookings: [], currency: "USD", totalAmount: 5, state: "requested", requestedAt: new Date(),
+      recoveryOffsets: [{ recovery: rec._id, amount: 5, appliedAt: new Date() }] });
     await expect(writeOffTutorRecovery({ recoveryId: rec._id, actorId: admin._id, reason: "Tutor left the platform; absorbing" })).rejects.toMatchObject({ code: "RECOVERY_OFFSET_IN_FLIGHT" });
-    await TutorPayout.updateOne({ _id: batch._id }, { $set: { state: "completed" } });
+    await TutorPayout.updateOne({ _id: inflight._id }, { $set: { state: "completed" } });
 
     await expect(writeOffTutorRecovery({ recoveryId: rec._id, actorId: admin._id, reason: "short" })).rejects.toMatchObject({ code: "REASON_REQUIRED", statusCode: 400 });
     await expect(writeOffTutorRecovery({ recoveryId: rec._id, actorId: admin._id, reason: "" })).rejects.toMatchObject({ code: "REASON_REQUIRED" });

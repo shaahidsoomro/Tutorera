@@ -10,7 +10,6 @@ import sendEmail from "../utils/sendEmail";
 import { escapeHtml } from "../utils/escapeHtml";
 import { renderTransactionalEmail } from "../utils/emailBrand";
 import logger from "../config/logger";
-import { roundMoney } from "../utils/money";
 import TutorRecovery from "../models/TutorRecovery.model";
 import { RecoveryError, cancelUnsettledRecovery, createTutorRecovery } from "../services/tutorRecovery.service";
 import { refundedSoFar } from "../services/billingDispute.service";
@@ -333,8 +332,8 @@ export const recordExternalRefundTransfer = async (req: AuthRequest, res: Respon
       if (payoutSettled) {
         const { recovery } = await createTutorRecovery({
           bookingId: held._id, source: "refund_request", sourceId: refund._id, createdBy: req.user!._id,
-          // Tutor share of what the student gets back: the full tutor payout for a full refund, pro-rata for a partial one.
-          amountOwed: roundMoney(held.tutorPayout * Math.min(1, refund.amount / held.studentTotal)),
+          // Owner policy: the tutor repays the FULL amount refunded to the student (platform commission included).
+          amountOwed: refund.amount,
           note: "Refund approved after the tutor payout was processing/paid (admin acknowledged recovery)", session,
         });
         outcome.recoveryId = recovery._id.toString();

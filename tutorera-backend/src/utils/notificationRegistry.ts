@@ -633,6 +633,15 @@ export const NOTIFICATION_EVENT_REGISTRY: Record<string, EventRegistryEntry> = {
     isTransactional: true,
     description: "Bank rejection or invalid IBAN / account issue",
   },
+  "payout.applied_to_balance": {
+    event: "payout.applied_to_balance",
+    category: "payout",
+    audience: ["tutor"],
+    channels: { inApp: true, push: false, email: true, sms: false },
+    priority: "high",
+    isTransactional: true,
+    description: "Payout fully applied to an outstanding tutor recovery; no transfer due",
+  },
   "payout.held": {
     event: "payout.held",
     category: "payout",

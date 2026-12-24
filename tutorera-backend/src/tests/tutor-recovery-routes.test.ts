@@ -66,7 +66,7 @@ describe("refund after payout (PAYOUT_REVERSAL_REQUIRED + acknowledgeRecovery)",
     const res = await a.agent.post(`${url}/external-transfer`).send({ ...evidence, acknowledgeRecovery: true }).expect(200);
     expect(res.body.tutorRecoveryId).toBeTruthy();
     const rec = (await TutorRecovery.findOne().lean())!;
-    expect(rec).toMatchObject({ source: "refund_request", amountOwed: 924, currency: "PKR", status: "open" });
+    expect(rec).toMatchObject({ source: "refund_request", amountOwed: 1200, currency: "PKR", status: "open" }); // the FULL refund, not the 924 tutor payout
     expect(String(rec.sourceId)).toBe(String(refund._id));
     expect(String(rec.tutor)).toBe(String(tutor.user._id));
     expect((await Booking.findById(bk._id))?.payoutStatus).toBe("paid");
@@ -87,7 +87,7 @@ describe("refund after payout (PAYOUT_REVERSAL_REQUIRED + acknowledgeRecovery)",
     const next = await booking(student.user, tutor.user, { payoutStatus: "pending", tutorPayout: 3000 });
     await createPayoutRequests();
     const payout = (await TutorPayout.findOne({ bookings: next._id }).lean())!;
-    expect(payout).toMatchObject({ grossAmount: 3000, recoveryOffsetTotal: 924, totalAmount: 2076 });
+    expect(payout).toMatchObject({ grossAmount: 3000, recoveryOffsetTotal: 1200, totalAmount: 1800 });
   });
 
   it("also works for a payout still processing, but verification needs the live receivable", async () => {
@@ -111,14 +111,14 @@ describe("refund after payout (PAYOUT_REVERSAL_REQUIRED + acknowledgeRecovery)",
     expect(await TutorRecovery.findOne().lean()).toMatchObject({ status: "cancelled" });
   });
 
-  it("recovers only the tutor's pro-rata share of a partial (billing-dispute) refund", async () => {
+  it("recovers the full amount of a partial (billing-dispute) refund", async () => {
     const { student, tutor, a, b, bk } = await setup();
     await RefundRequest.deleteMany({ booking: bk._id });
     const partial = await RefundRequest.create({ student: student.user._id, tutor: tutor.user._id, booking: bk._id, amount: 600, reason: "quality_issue", details: "Partial", status: "approved", sourceKey: `dispute:${bk._id}:partial`, approvedBy: new mongoose.Types.ObjectId() });
     const url = `/api/v1/admin/refund-requests/${partial._id}`;
     expect((await a.agent.post(`${url}/external-transfer`).send(evidence).expect(409)).body.code).toBe("PAYOUT_REVERSAL_REQUIRED");
     await a.agent.post(`${url}/external-transfer`).send({ ...evidence, acknowledgeRecovery: true }).expect(200);
-    expect(await TutorRecovery.findOne().lean()).toMatchObject({ amountOwed: 462, status: "open" });
+    expect(await TutorRecovery.findOne().lean()).toMatchObject({ amountOwed: 600, status: "open" });
     await b.agent.post(`${url}/external-verify`).send(verification).expect(200);
     expect(await Booking.findById(bk._id)).toMatchObject({ paymentStatus: "partially_refunded", payoutStatus: "paid" });
   });
@@ -136,7 +136,7 @@ describe("admin API: permissions, list, write-off, cancel", () => {
   async function seed() {
     const student = await signIn("student"); const tutor = await signIn("tutor");
     const bk = await booking(student.user, tutor.user);
-    const { recovery } = await createTutorRecovery({ bookingId: bk._id, source: "billing_dispute", sourceId: new mongoose.Types.ObjectId() });
+    const { recovery } = await createTutorRecovery({ bookingId: bk._id, source: "billing_dispute", sourceId: new mongoose.Types.ObjectId(), amountOwed: 924 });
     return { student, tutor, bk, recovery };
   }
 
@@ -158,6 +158,13 @@ describe("admin API: permissions, list, write-off, cancel", () => {
     for (const a of [support.agent, readOnly.agent, country.agent, student.agent, tutor.agent]) {
       await a.post(`${ADMIN}/${recovery._id}/write-off`).send({ reason: "Absorbing the loss, tutor gone" }).expect(403);
       await a.post(`${ADMIN}/${recovery._id}/cancel`).send({ reason: "Raised against the wrong booking" }).expect(403);
+    }
+    // payment.manage alone is not enough to write off: it needs the super_admin role.
+    const finance = await signIn("admin", { adminRole: "finance" });
+    const permOnly = await signIn("admin", { adminRole: "support", perms: ["payout.read", "payment.manage"] });
+    const wildcard = await signIn("admin", { adminRole: "finance", perms: ["*"] });
+    for (const a of [finance.agent, permOnly.agent, wildcard.agent]) {
+      expect((await a.post(`${ADMIN}/${recovery._id}/write-off`).send({ reason: "Absorbing the loss, tutor gone" }).expect(403)).body.code).toBe("SUPER_ADMIN_REQUIRED");
     }
     expect(await TutorRecovery.findById(recovery._id)).toMatchObject({ status: "open", amountWrittenOff: 0 });
   });
@@ -183,7 +190,10 @@ describe("admin API: permissions, list, write-off, cancel", () => {
 
   it("writes off with a mandatory reason; cancels only untouched receivables", async () => {
     const { recovery } = await seed();
-    const fin = await signIn("admin", { adminRole: "finance", name: "Fiona Finance" });
+    const fin = await signIn("admin", { adminRole: "super_admin", name: "Fiona Finance" });
+    const financeOnly = await signIn("admin", { adminRole: "finance" });
+    expect((await financeOnly.agent.post(`${ADMIN}/${recovery._id}/write-off`).send({ reason: "Absorbing the loss, tutor gone" }).expect(403)).body.code).toBe("SUPER_ADMIN_REQUIRED");
+    expect(await TutorRecovery.findById(recovery._id)).toMatchObject({ status: "open" });
     expect((await fin.agent.post(`${ADMIN}/${recovery._id}/write-off`).send({}).expect(400)).body.code).toBe("REASON_REQUIRED");
     expect((await fin.agent.post(`${ADMIN}/${recovery._id}/cancel`).send({ reason: "too short" }).expect(400)).body.code).toBe("REASON_REQUIRED");
     const done = await fin.agent.post(`${ADMIN}/${recovery._id}/write-off`).send({ reason: "Tutor account closed; platform absorbs the loss" }).expect(200);
@@ -194,7 +204,7 @@ describe("admin API: permissions, list, write-off, cancel", () => {
     expect((await fin.agent.post(`${ADMIN}/${recovery._id}/cancel`).send({ reason: "Cancelling a written-off item" }).expect(409)).body.code).toBe("RECOVERY_NOT_CANCELLABLE");
 
     const fresh = await seed();
-    const cancelled = await fin.agent.post(`${ADMIN}/${fresh.recovery._id}/cancel`).send({ reason: "Raised against the wrong booking" }).expect(200);
+    const cancelled = await financeOnly.agent.post(`${ADMIN}/${fresh.recovery._id}/cancel`).send({ reason: "Raised against the wrong booking" }).expect(200);
     expect(cancelled.body.recovery.status).toBe("cancelled");
     expect(await PaymentLedger.countDocuments({ eventType: "platform.absorbed_loss" })).toBe(1); // cancel writes no loss
   });
@@ -204,10 +214,10 @@ describe("tutor API: GET /tutors/me/recoveries", () => {
   it("shows only the tutor's own receivables and offsets, with no student identity or internal notes", async () => {
     const student = await signIn("student", { name: "Zainab Secretstudent" });
     const tutor = await signIn("tutor"); const other = await signIn("tutor"); const fin = await signIn("admin", { adminRole: "finance", name: "Fiona Finance" });
-    const bk = await booking(student.user, tutor.user, { tutorPayout: 5000 });
-    const { recovery } = await createTutorRecovery({ bookingId: bk._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), note: "Zainab Secretstudent complained about the lesson", createdBy: fin.user._id });
+    const bk = await booking(student.user, tutor.user, { tutorPayout: 4000, studentTotal: 5000 });
+    const { recovery } = await createTutorRecovery({ bookingId: bk._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: 5000, note: "Zainab Secretstudent complained about the lesson", createdBy: fin.user._id });
     const otherBk = await booking(student.user, other.user);
-    await createTutorRecovery({ bookingId: otherBk._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId() });
+    await createTutorRecovery({ bookingId: otherBk._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: 100 });
     await booking(student.user, tutor.user, { payoutStatus: "pending", tutorPayout: 3000 });
     await createPayoutRequests(); // nets 3000 of the 5000 for this tutor (other tutor has no pending booking)
 

@@ -31,6 +31,8 @@ export interface ITutorPayout extends Document {
   /** Total clawed back from this batch to settle TutorRecovery receivables. */
   recoveryOffsetTotal?: number;
   recoveryOffsets?: IPayoutRecoveryOffset[];
+  /** True when the system completed a zero-net batch (fully offset by tutor recoveries) without a transfer. */
+  autoCompleted?: boolean;
   state: PayoutState;
   /** ISO 4217 currency code — must match totalAmount denomination. */
   requestedAt: Date;
@@ -63,6 +65,7 @@ const tutorPayoutSchema = new Schema<ITutorPayout>(
     totalAmount: { type: Number, required: true, min: 0 },
     grossAmount: { type: Number, min: 0 },
     recoveryOffsetTotal: { type: Number, default: 0, min: 0 },
+    autoCompleted: { type: Boolean },
     recoveryOffsets: [{
       _id: false,
       recovery: { type: Schema.Types.ObjectId, ref: "TutorRecovery", required: true },
