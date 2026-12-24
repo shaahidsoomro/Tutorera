@@ -315,7 +315,7 @@ describe("admin outcomes", () => {
     expect(ids).toEqual(expect.arrayContaining([String(student._id), String(tutor._id)]));
   });
 
-  it("refund_partial is capped at the disputed amount and, when the refund path cannot take it, creates an admin task", async () => {
+  it("refund_partial is capped at the disputed amount and records an approved partial RefundRequest + refund_settlement task (details in billing-dispute-partial-refund.test.ts)", async () => {
     const { booking, c } = await openedCase(); await gateOpen(c);
     const admin = await mkUser("admin");
     expect(statusOf(await resolve(admin, c, { outcome: "refund_partial", reason: "Partial delivery only", refundAmount: 1500 }))).toBe(400);
@@ -325,10 +325,11 @@ describe("admin outcomes", () => {
     const saved = await SafetyCase.findById(c._id);
     expect(saved?.resolution?.refundAmount).toBe(400);
     expect(saved?.resolution?.tutorAmount).toBe(600);
-    expect(saved?.resolution?.refundExecution).toBe("admin_task");
-    expect(saved?.financeTasks.some((t) => t.type === "manual_refund")).toBe(true);
+    expect(saved?.resolution?.refundExecution).toBe("refund_request_created");
+    expect(saved?.financeTasks.some((t) => t.type === "refund_settlement")).toBe(true);
+    expect(saved?.financeTasks.some((t) => t.type === "manual_refund")).toBe(false);
     expect(saved?.financeTasks.some((t) => t.type === "adjust_payout")).toBe(true);
-    expect(await RefundRequest.countDocuments({ booking: booking._id })).toBe(0);
+    expect(await RefundRequest.countDocuments({ booking: booking._id })).toBe(1);
     expect((await Booking.findById(booking._id))?.payoutStatus).toBe("held");
   });
 
