@@ -21,6 +21,9 @@ export interface ISafetyCase extends Document {
     | "off_platform_payment"
     | "spam"
     | "fake_review";
+  // Distinguishes a user-raised billing dispute from a safety report so the two
+  // can coexist on one booking. Unset on safety reports and legacy rows.
+  caseType?: "billing_dispute";
   severity: "low" | "medium" | "high" | "critical";
   status: "open" | "under_investigation" | "action_taken" | "resolved" | "dismissed";
   evidence: {
@@ -69,6 +72,7 @@ const safetyCaseSchema = new Schema<ISafetyCase>(
       required: true,
       index: true,
     },
+    caseType: { type: String, enum: ["billing_dispute"] },
     severity: {
       type: String,
       enum: ["low", "medium", "high", "critical"],
@@ -106,6 +110,13 @@ const safetyCaseSchema = new Schema<ISafetyCase>(
     resolvedAt: { type: Date },
   },
   { timestamps: true }
+);
+
+// At most one billing dispute per booking. Partial so safety reports (no caseType)
+// and legacy rows are unaffected and multiple safety cases per booking stay allowed.
+safetyCaseSchema.index(
+  { booking: 1, caseType: 1 },
+  { unique: true, partialFilterExpression: { caseType: "billing_dispute" } }
 );
 
 export default mongoose.model<ISafetyCase>("SafetyCase", safetyCaseSchema);

@@ -13,6 +13,8 @@ import logger from "../config/logger";
 import { formatMatchingConfigError, matchingConfigUpdateSchema } from "../validators/matchingConfig.validator";
 import mongoose from "mongoose";
 import AuditLog from "../models/AuditLog.model";
+import Booking from "../models/Booking.model";
+import User from "../models/User.model";
 
 // @desc    Get top matching tutors for a student's request
 // @route   GET /api/v1/matching/requests/:id/matches
@@ -90,12 +92,32 @@ export const getRankedOffers = async (req: AuthRequest, res: Response): Promise<
       return;
     }
 
+    // Contact details (email/phone) are never part of the pre-payment offer
+    // payload: they would let a student take the tutor off-platform. They are
+    // only added back for tutors with a paid/confirmed booking on this request.
     const offers = await Bid.find({ request: request._id })
-      .populate("tutor", "name email avatar city countryCode countryName phone averageRating")
+      .populate("tutor", "name avatar city countryCode countryName averageRating")
       .sort({ createdAt: -1 })
       .lean();
 
     const ranked = await MatchingService.rankOffersForRequest(request, offers as any);
+
+    const paidBookings = await Booking.find({ request: request._id, paymentStatus: "confirmed" })
+      .select("tutor")
+      .lean();
+    const paidTutorIds = paidBookings.map((b) => String(b.tutor));
+    const contacts = paidTutorIds.length
+      ? await User.find({ _id: { $in: paidTutorIds } }).select("email phone").lean()
+      : [];
+    const contactByTutor = new Map(contacts.map((u) => [String(u._id), { email: u.email, phone: (u as any).phone }]));
+    ranked.offers = ranked.offers.map((offer: any) => {
+      const tutor = offer.tutor;
+      const tutorId = String(tutor?._id ?? tutor);
+      const contact = contactByTutor.get(tutorId);
+      if (!tutor || typeof tutor !== "object") return offer;
+      const { email: _e, phone: _p, ...safeTutor } = tutor;
+      return { ...offer, tutor: contact ? { ...safeTutor, ...contact } : safeTutor };
+    });
 
     res.json({
       success: true,
@@ -122,24 +144,61 @@ export const submitMatchFeedback = async (req: AuthRequest, res: Response): Prom
       return;
     }
 
+    const userId = req.user?._id?.toString();
+    const score = Number(feedbackScore);
+    if (
+      !mongoose.isValidObjectId(requestId) ||
+      !mongoose.isValidObjectId(tutorId) ||
+      !Number.isInteger(score) ||
+      score < 1 ||
+      score > 5
+    ) {
+      res.status(400).json({ success: false, message: "Valid requestId, tutorId and a feedbackScore between 1 and 5 are required." });
+      return;
+    }
+
+    // Only the account that owns the request (the student, or the parent who
+    // posted it) may rate the match.
+    const ownedRequest = await Request.findById(requestId).select("student").lean();
+    if (!ownedRequest) {
+      res.status(404).json({ success: false, message: "Request not found." });
+      return;
+    }
+    if (!userId || String(ownedRequest.student) !== userId) {
+      res.status(403).json({ success: false, message: "Not authorized to submit feedback for this request." });
+      return;
+    }
+
+    // Single-write: feedback can only be set while still empty.
     const log = await MatchLog.findOneAndUpdate(
-      { request: requestId, tutor: tutorId },
+      { request: requestId, tutor: tutorId, student: userId, feedbackScore: { $exists: false } },
       {
         $set: {
-          feedbackScore: Number(feedbackScore),
-          feedbackComment: feedbackComment || "",
-          feedbackTags: Array.isArray(feedbackTags) ? feedbackTags : [],
+          feedbackScore: score,
+          feedbackComment: typeof feedbackComment === "string" ? feedbackComment.slice(0, 1000) : "",
+          feedbackTags: Array.isArray(feedbackTags)
+            ? feedbackTags.filter((t: unknown) => typeof t === "string").slice(0, 10).map((t: string) => t.slice(0, 50))
+            : [],
         },
       },
       { returnDocument: "after" }
     );
+    if (!log) {
+      const existing = await MatchLog.exists({ request: requestId, tutor: tutorId, student: userId });
+      if (existing) {
+        res.status(409).json({ success: false, message: "Feedback has already been submitted for this match." });
+      } else {
+        res.status(404).json({ success: false, message: "Match not found." });
+      }
+      return;
+    }
 
     await logAudit({
       action: "match_feedback_submitted",
       actor: req.user?.name,
       actorId: req.user?._id?.toString(),
       entity: "MatchLog",
-      targetId: log?._id?.toString() || requestId,
+      targetId: log._id.toString(),
       metadata: { feedbackScore, feedbackTags },
     });
 
