@@ -693,7 +693,7 @@ export default function TutorDashboard({ userName, userAvatar, userId }: Props) 
   const [loadingRec, setLoadingRec] = useState(false);
   const [requests, setRequests]     = useState<DashRequest[]>([]);
   const [directRequests, setDirectRequests] = useState<DashDirectRequest[]>([]);
-  const [myReviews, setMyReviews] = useState<Array<{_id:string;student:{name:string;avatar?:string};rating:number;comment:string;createdAt:string;tutorResponse?:string;tutorRespondedAt?:string;moderationStatus?:"pending"|"approved"|"rejected";moderationNote?:string}>>([]);
+  const [myReviews, setMyReviews] = useState<Array<{_id:string;student:{name:string;avatar?:string};rating:number;comment:string;createdAt:string;tutorResponse?:string;tutorRespondedAt?:string;moderationStatus?:"pending"|"approved"|"rejected";moderationLabel?:string}>>([]);
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [respondingTo, setRespondingTo] = useState<string|null>(null);
   const [responseText, setResponseText] = useState("");
@@ -1221,7 +1221,7 @@ export default function TutorDashboard({ userName, userAvatar, userId }: Props) 
 
                   {review.moderationStatus && review.moderationStatus !== "approved" && (
                     <p style={{ margin: "0.5rem 0 0", fontSize: "0.72rem", fontWeight: 700, color: review.moderationStatus === "pending" ? "#92400e" : "#991b1b" }}>
-                      {review.moderationStatus === "pending" ? "Pending admin review · not public yet" : `Not published${review.moderationNote ? `: ${review.moderationNote}` : ""}`}
+                      {review.moderationStatus === "pending" ? "Pending admin review · not public yet" : (review.moderationLabel || "Rejected by moderation")}
                     </p>
                   )}
                   <p style={{ margin: "0.6rem 0 0", color: "#374151", fontSize: "0.875rem", lineHeight: 1.6 }}>{review.comment}</p>
