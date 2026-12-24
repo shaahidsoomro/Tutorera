@@ -29,6 +29,7 @@ const ROUTE_PREFIX_PERMISSIONS: Record<string, string> = {
   "/admin/tutors": "tutor.read",
   "/admin/applications": "tutor.read",
   "/admin/verifications": "tutor.verify",
+  "/admin/tutor-reverification": "tutor.verify",
   "/admin/matching": "matching.read",
   "/admin/analytics": "analytics.read",
   "/admin/contacts": "student.read",
