@@ -8,6 +8,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { UI_COLORS, STATUS_COLORS, TEXT_COLORS } from "@/lib/brand";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { apiErrorInfo } from "@/lib/api-errors";
 
 type RefundState = "pending" | "approved" | "rejected" | "processed";
 type RefundCase = {
@@ -67,6 +68,9 @@ export default function RefundReviewPage() {
   const [recordMethod, setRecordMethod] = useState("");
   const [recordRef, setRecordRef] = useState("");
   const [recordEvidence, setRecordEvidence] = useState("");
+  // Set when the API answers PAYOUT_REVERSAL_REQUIRED: the tutor was already paid, so the refund is recovered from their next payouts.
+  const [recoveryRequired, setRecoveryRequired] = useState(false);
+  const [acknowledgeRecovery, setAcknowledgeRecovery] = useState(false);
   // Verify modal fields
   const [verifyRef, setVerifyRef] = useState("");
   const [verifyEvidence, setVerifyEvidence] = useState("");
@@ -95,6 +99,7 @@ export default function RefundReviewPage() {
     setModal({ kind, item, status });
     setReviewNote(""); setRecordMethod(""); setRecordRef(""); setRecordEvidence("");
     setVerifyRef(""); setVerifyEvidence(""); setVerifyNote("");
+    setRecoveryRequired(false); setAcknowledgeRecovery(false);
   }
 
   const submitReview = async () => {
@@ -116,11 +121,15 @@ export default function RefundReviewPage() {
     try {
       await api.post(`/admin/refund-requests/${modal.item._id}/external-transfer`, {
         settlementMethod: recordMethod.trim(), settlementReference: recordRef.trim(), evidenceReference: recordEvidence.trim(),
+        ...(acknowledgeRecovery ? { acknowledgeRecovery: true } : {}),
       });
       setModal(null);
-      showSuccess("External refund evidence recorded. A different finance officer must verify settlement.");
+      showSuccess(acknowledgeRecovery ? "External refund evidence recorded. The amount will be recovered from the tutor's next payouts. A different finance officer must verify settlement." : "External refund evidence recorded. A different finance officer must verify settlement.");
       await load();
-    } catch (err) { showError(getMessage(err)); } finally { setBusy(null); }
+    } catch (err) {
+      if (apiErrorInfo(err, "").code === "PAYOUT_REVERSAL_REQUIRED") { setRecoveryRequired(true); setAcknowledgeRecovery(false); }
+      else showError(getMessage(err));
+    } finally { setBusy(null); }
   };
 
   const submitVerify = async () => {
@@ -197,13 +206,23 @@ export default function RefundReviewPage() {
                 <label style={lbl}>External transfer method<input value={recordMethod} onChange={e => setRecordMethod(e.target.value)} style={inp} placeholder="bank, wallet, original payment provider…" /></label>
                 <label style={lbl}>Unique external refund reference (≥8 chars)<input value={recordRef} onChange={e => setRecordRef(e.target.value)} style={inp} placeholder="Transaction reference…" /></label>
                 <label style={lbl}>Bank/provider receipt or statement reference (≥8 chars)<input value={recordEvidence} onChange={e => setRecordEvidence(e.target.value)} style={inp} placeholder="Receipt or statement reference…" /></label>
+                {recoveryRequired && (
+                  <div role="alert" style={{ border: `1px solid ${STATUS_COLORS.danger.border}`, background: STATUS_COLORS.danger.bg, borderRadius: "0.5rem", padding: "0.75rem", marginBottom: "0.75rem", fontSize: "0.82rem", lineHeight: 1.5, color: STATUS_COLORS.danger.color }}>
+                    <strong>The tutor has already been paid (or a payout is in progress) for this booking.</strong>
+                    <p style={{ margin: "0.4rem 0" }}>If you continue, the student is refunded and the full refund amount is recovered from the tutor&apos;s next payouts. Any part that cannot be recovered can later be written off by a super admin as a platform loss.</p>
+                    <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start", fontWeight: 700 }}>
+                      <input type="checkbox" checked={acknowledgeRecovery} onChange={e => setAcknowledgeRecovery(e.target.checked)} style={{ marginTop: 3 }} />
+                      I understand this refund will be recovered from the tutor&apos;s next payouts.
+                    </label>
+                  </div>
+                )}
                 <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end", marginTop: "1rem" }}>
                   <button type="button" onClick={() => setModal(null)} style={{ padding: "0.5rem 1rem", minHeight: 44, borderRadius: "0.4rem", border: `1px solid ${UI_COLORS.border}`, background: UI_COLORS.card, color: TEXT_COLORS.secondary, fontWeight: 700, cursor: "pointer" }}>Cancel</button>
                   <button type="button"
-                    disabled={!!busy || !recordMethod.trim() || recordRef.trim().length < 8 || recordEvidence.trim().length < 8}
+                    disabled={!!busy || !recordMethod.trim() || recordRef.trim().length < 8 || recordEvidence.trim().length < 8 || (recoveryRequired && !acknowledgeRecovery)}
                     onClick={() => void submitRecord()}
                     style={{ padding: "0.5rem 1.1rem", minHeight: 44, borderRadius: "0.4rem", border: "none", backgroundColor: UI_COLORS.accent, color: "white", fontWeight: 700, cursor: "pointer" }}>
-                    Record transfer
+                    {recoveryRequired ? "Record transfer and recover from tutor" : "Record transfer"}
                   </button>
                 </div>
               </>

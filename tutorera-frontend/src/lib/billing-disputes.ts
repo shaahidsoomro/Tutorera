@@ -59,6 +59,8 @@ export interface PartyDispute {
 }
 
 export interface FinanceTask {
+  /** Set by the backend once a payout_recovery task is linked to a TutorRecovery (may be absent). */
+  recoveryId?: string;
   type: "manual_refund" | "refund_settlement" | "adjust_payout" | "payout_recovery" | "reverse_refund_request" | "payment_verification";
   status: "open" | "done";
   note: string;
@@ -98,6 +100,8 @@ export interface AdminDispute {
   payoutHold?: { held?: boolean; previousPayoutStatus?: string; heldAt?: string; releasedAt?: string };
   recoveryRequired?: boolean;
   recoveryFlaggedAt?: string;
+  /** Linked TutorRecovery id, when the backend sets it (may be absent). */
+  recoveryId?: string;
   resolution?: DisputeResolution;
   previousResolutions?: DisputeResolution[];
   appeals?: DisputeAppeal[];
