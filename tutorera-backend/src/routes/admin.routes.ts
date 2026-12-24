@@ -102,7 +102,17 @@ import {
   executeAgentQuery,
   getAgentSummary,
   getSupervisorHistory,
+  recordSupervisorFeedback,
 } from "../controllers/supervisorAgent.controller";
+import {
+  proposeActionController,
+  approveActionController,
+  rejectActionController,
+  cancelActionController,
+  listPendingActionsController,
+  getActionController,
+  rollbackActionController,
+} from "../controllers/actionProposal.controller";
 import { agentRequestMiddleware, adminAgentLimiter } from "../middlewares/agentRequest.middleware";
 import { uploadApplicationDocumentOnBehalf } from "../controllers/tracking.controller";
 
@@ -180,6 +190,16 @@ router.post("/agents/supervisor/plan", adminAgentLimiter, agentRequestMiddleware
 router.post("/agents/supervisor/execute", adminAgentLimiter, agentRequestMiddleware, requirePermission("agent.manage"), executeAgentQuery);
 router.get("/agents/:agentId/summary", adminAgentLimiter, requirePermission("agent.manage"), getAgentSummary);
 router.get("/agents/supervisor/history", adminAgentLimiter, requirePermission("agent.manage"), getSupervisorHistory);
+router.post("/agents/supervisor/history/:correlationId/feedback", adminAgentLimiter, requirePermission("agent.manage"), recordSupervisorFeedback);
+
+// Action Proposals — human-approved workflow actions (Phase 4)
+router.post("/actions/propose", adminAgentLimiter, requirePermission("agent.manage"), proposeActionController);
+router.get("/actions/pending", adminAgentLimiter, requirePermission("agent.manage"), listPendingActionsController);
+router.get("/actions/:proposalId", adminAgentLimiter, requirePermission("agent.manage"), getActionController);
+router.post("/actions/:proposalId/approve", adminAgentLimiter, requirePermission("agent.manage"), approveActionController);
+router.post("/actions/:proposalId/reject", adminAgentLimiter, requirePermission("agent.manage"), rejectActionController);
+router.post("/actions/:proposalId/cancel", adminAgentLimiter, requirePermission("agent.manage"), cancelActionController);
+router.post("/actions/:proposalId/rollback", adminAgentLimiter, requirePermission("agent.manage"), rollbackActionController);
 
 // System Health & RBAC Roles
 router.get("/system/health", requirePermission("system.monitor"), getSystemHealth);
