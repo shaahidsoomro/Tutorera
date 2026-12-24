@@ -73,6 +73,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    if (token) api.defaults.headers.common.Authorization = `Bearer ${token}`;
+    else delete api.defaults.headers.common.Authorization;
+  }, [token]);
+
   const login = async (email: string, password: string): Promise<User> => {
     const res = await api.post("/auth/login", { email, password });
     setToken(res.data.token ?? null);

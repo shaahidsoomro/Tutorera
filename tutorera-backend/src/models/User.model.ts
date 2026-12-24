@@ -87,6 +87,8 @@ const userSchema = new Schema<IUser>(
     isTestAccount: { type: Boolean, default: false, index: true },
     resetPasswordToken: String,
     resetPasswordExpire: Date,
+    emailVerificationToken: String,
+    emailVerificationExpire: Date,
     referralCode: { type: String, unique: true, sparse: true },
     referralCredit: { type: Number, default: 0 },
     // Currency of this user's referral balance. Legacy balances predate the

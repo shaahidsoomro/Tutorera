@@ -26,4 +26,16 @@ api.interceptors.response.use(
   }
 );
 
+// AuthContext installs the short-lived access token in Axios defaults after
+// login or session restoration. Keeping this fallback here means requests made
+// by pages that mount immediately after auth restoration still carry the same
+// authenticated session as the admin shell.
+api.interceptors.request.use((config) => {
+  const token = api.defaults.headers.common.Authorization;
+  if (token && !config.headers.Authorization) {
+    config.headers.Authorization = token;
+  }
+  return config;
+});
+
 export default api;

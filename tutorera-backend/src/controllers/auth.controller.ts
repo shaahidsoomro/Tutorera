@@ -5,7 +5,6 @@ import { logAudit } from "../utils/logAudit";
 import { sendTokenResponse, generateToken } from "../utils/generateToken";
 import { AuthRequest } from "../types";
 import crypto from "crypto";
-import { Resend } from "resend";
 import { NotificationService } from "../services/notification.service";
 import {
   studentWelcomeEmail,
@@ -14,7 +13,7 @@ import {
   adminNewUserSignupEmail,
   passwordResetOtpEmail,
 } from "../utils/emailTemplates";
-import { renderBrandedEmail } from "../utils/emailBrand";
+import sendEmail from "../utils/sendEmail";
 import StudentProfile from "../models/StudentProfile.model";
 import TutorProfile from "../models/TutorProfile.model";
 import ParentProfile from "../models/ParentProfile.model";
@@ -136,6 +135,22 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       ...(studentAge < 18 ? { parentGuardianEmail: guardianEmail.toLowerCase(),
         parentGuardianName: guardianName.trim() } : {}),
     } : {}),
+  });
+
+  // Every local account receives a database-backed email OTP. Delivery is
+  // branded and durable through the outbox; the account remains usable while
+  // the verification state is visible to the client.
+  const verificationOtp = crypto.randomInt(100000, 999999).toString();
+  user.emailVerificationToken = crypto.createHash("sha256").update(verificationOtp).digest("hex");
+  user.emailVerificationExpire = new Date(Date.now() + 10 * 60 * 1000);
+  await user.save();
+  await sendEmail({
+    to: user.email,
+    subject: "Verify your TUTORERA email address",
+    html: `<h2>Verify your email address</h2><p>Hello ${user.name.replace(/[&<>"']/g, "")},</p><p>Your TUTORERA verification code is:</p><p style="font-size:28px;font-weight:800;letter-spacing:6px;text-align:center">${verificationOtp}</p><p>This code expires in 10 minutes.</p>`,
+    eventType: "email_verification_requested",
+    category: "Auth",
+    userId: user._id.toString(),
   });
 
   // Mailbox delivery errors must not authorize a restricted minor account.
@@ -663,6 +678,42 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
   res.status(200).json({ success: true, message: "Password changed successfully" });
 };
 
+// @desc    Request email verification OTP
+export const requestEmailVerification = async (req: Request, res: Response): Promise<void> => {
+  const email = String(req.body.email).trim().toLowerCase();
+  const user = await User.findOne({ email });
+  const response = { success: true, message: "If that email is registered and unverified, a verification code has been sent." };
+  if (!user || user.isVerified) { res.status(200).json(response); return; }
+
+  const otp = crypto.randomInt(100000, 999999).toString();
+  user.emailVerificationToken = crypto.createHash("sha256").update(otp).digest("hex");
+  user.emailVerificationExpire = new Date(Date.now() + 10 * 60 * 1000);
+  await user.save();
+  const subject = "Verify your TUTORERA email address";
+  const html = `<h2>Verify your email address</h2><p>Hello ${user.name.replace(/[&<>"']/g, "")},</p><p>Use this six-digit code to verify your TUTORERA account:</p><p style="font-size:28px;font-weight:800;letter-spacing:6px;text-align:center">${otp}</p><p>This code expires in 10 minutes. If you did not create this account, you can ignore this email.</p>`;
+  await sendEmail({ to: user.email, subject, html, eventType: "email_verification_requested", category: "Auth", userId: user._id.toString() });
+  res.status(200).json(response);
+};
+
+export const verifyEmail = async (req: Request, res: Response): Promise<void> => {
+  const email = String(req.body.email).trim().toLowerCase();
+  const otp = String(req.body.otp);
+  const user = await User.findOne({ email });
+  if (!user || user.isVerified || !user.emailVerificationToken || !user.emailVerificationExpire || user.emailVerificationExpire.getTime() < Date.now()) {
+    res.status(400).json({ success: false, message: "Invalid or expired verification code" }); return;
+  }
+  const hash = crypto.createHash("sha256").update(otp).digest("hex");
+  if (hash !== user.emailVerificationToken) {
+    res.status(400).json({ success: false, message: "Invalid verification code" }); return;
+  }
+  user.isVerified = true;
+  user.emailVerificationToken = undefined;
+  user.emailVerificationExpire = undefined;
+  await user.save();
+  await logAudit({ action: "email_verified", actor: user.name, entity: "User", targetId: user._id.toString(), targetName: user.name });
+  res.status(200).json({ success: true, message: "Email verified successfully", user: { _id: user._id, email: user.email, isVerified: true } });
+};
+
 // @desc    Request password reset OTP
 // @route   POST /api/auth/forgot-password
 export const forgotPassword = async (req: Request, res: Response): Promise<void> => {
@@ -699,14 +750,14 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
   // OTP so a timing/consistency gap in the outbox cannot silently swallow it.
   try {
     const { subject, html } = passwordResetOtpEmail(user.name, otp);
-    const resend = new Resend(process.env.RESEND_API_KEY);
-    const result = await resend.emails.send({
+    await sendEmail({ to: user.email, subject, html, eventType: "password_reset_requested", category: "Auth" });
+    /* const result = await resend.emails.send({
       from: "TUTORERA® <noreply@tutorera.ac.pk>",
       to: user.email,
       subject,
       html: renderBrandedEmail({ subject, html }),
     });
-    if (result.error) throw new Error(result.error.message);
+    if (result.error) throw new Error(result.error.message); */
   } catch (err) {
     // Roll back the OTP so a stale, unsent code cannot be guessed
     user.resetPasswordToken = undefined;

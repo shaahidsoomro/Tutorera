@@ -1,9 +1,9 @@
 import { Router } from "express";
 import { requestAgeReview, getMyAgeReviewRequest } from "../controllers/ageReview.controller";
-import { register, login, logout, getMe, updateProfile, changePassword, googleAuth, selectRole, forgotPassword, resetPassword, exportData, deleteAccount, updateConsent, getAgeReviewStatus } from "../controllers/auth.controller";
+import { register, login, logout, getMe, updateProfile, changePassword, googleAuth, selectRole, forgotPassword, resetPassword, requestEmailVerification, verifyEmail, exportData, deleteAccount, updateConsent, getAgeReviewStatus } from "../controllers/auth.controller";
 import { protect } from "../middlewares/auth.middleware";
 import { resendGuardianConsent, listGuardianConsentRequests, approveGuardianConsent } from "../controllers/guardianConsent.controller";
-import { validate, registerSchema, loginSchema, googleAuthSchema, selectRoleSchema, forgotPasswordSchema, resetPasswordSchema } from "../validators/auth.validator";
+import { validate, registerSchema, loginSchema, googleAuthSchema, selectRoleSchema, forgotPasswordSchema, resetPasswordSchema, emailVerificationRequestSchema, emailVerificationSchema } from "../validators/auth.validator";
 import { loginLimiter, registerLimiter, otpRequestLimiter, otpVerifyLimiter, googleAuthLimiter, providerLookupLimiter } from "../middlewares/rateLimiters";
 import { validateContacts } from "../controllers/externalValidation.controller";
 
@@ -27,6 +27,8 @@ router.post("/me/delete-account", protect, deleteAccount);
 router.patch("/me/consent", protect, updateConsent);
 router.patch("/update-profile", protect, updateProfile);
 router.patch("/change-password", protect, changePassword);
+router.post("/verify-email/request", otpRequestLimiter, validate(emailVerificationRequestSchema), requestEmailVerification);
+router.post("/verify-email", otpVerifyLimiter, validate(emailVerificationSchema), verifyEmail);
 router.post("/forgot-password", otpRequestLimiter, validate(forgotPasswordSchema), forgotPassword);
 router.post("/reset-password", otpVerifyLimiter, validate(resetPasswordSchema), resetPassword);
 
