@@ -10,6 +10,7 @@ import sendEmail from "../utils/sendEmail";
 import { escapeHtml } from "../utils/escapeHtml";
 import { renderTransactionalEmail } from "../utils/emailBrand";
 import logger from "../config/logger";
+import { refundedSoFar } from "../services/billingDispute.service";
 
 const REASON_LABELS: Record<string, string> = {
   tutor_cancelled: "Tutor Cancelled",
@@ -259,6 +260,18 @@ export const updateRefundRequestStatus = async (req: AuthRequest, res: Response)
   res.status(200).json({ success: true, refundRequest: refundReq });
 };
 
+// A settlement may be recorded/verified when it is (a) the exact original confirmed student payment (full refund,
+// unchanged) or (b) a billing-dispute partial refund (sourceKey set) that, together with refunds already in the
+// ledger, does not exceed the student total. Returns the resulting booking payment status, or null if not allowed.
+async function settlementTarget(refund: IRefundRequest, booking: { paymentStatus: string; studentTotal: number; _id: unknown }, session?: mongoose.ClientSession): Promise<"refunded" | "partially_refunded" | null> {
+  if (booking.paymentStatus === "confirmed" && Math.abs(refund.amount - booking.studentTotal) <= 0.01) return "refunded";
+  if (!refund.sourceKey || !["confirmed", "partially_refunded"].includes(booking.paymentStatus)) return null;
+  const already = await refundedSoFar(booking._id, session);
+  const remaining = Math.round((booking.studentTotal - already) * 100) / 100;
+  if (!(refund.amount > 0) || refund.amount > remaining + 0.01) return null;
+  return Math.abs(refund.amount - remaining) <= 0.01 ? "refunded" : "partially_refunded";
+}
+
 function validReference(value: unknown, min = 8): value is string {
   return typeof value === "string" && value.trim().length >= min && value.trim().length <= 300;
 }
@@ -281,8 +294,8 @@ export const recordExternalRefundTransfer = async (req: AuthRequest, res: Respon
     res.status(403).json({ success: false, code: "DUTY_SEPARATION_REQUIRED", message: "The admin who approved this refund cannot record the settlement. A different admin must record the transfer evidence to prevent fraud." }); return;
   }
   const booking = await Booking.findById(refund.booking);
-  if (!booking || booking.paymentStatus !== "confirmed" || Math.abs(refund.amount - booking.studentTotal) > 0.01) {
-    res.status(409).json({ success: false, code: "REFUND_AMOUNT_MISMATCH", message: "Only the exact original confirmed student payment can be reconciled via this workflow." }); return;
+  if (!booking || !(await settlementTarget(refund, booking))) {
+    res.status(409).json({ success: false, code: "REFUND_AMOUNT_MISMATCH", message: "Only the exact original confirmed student payment, or a billing-dispute partial refund within the amount not yet refunded, can be reconciled via this workflow." }); return;
   }
   if (["paid", "processing"].includes(booking.payoutStatus)) {
     res.status(409).json({ success: false, code: "PAYOUT_REVERSAL_REQUIRED", message: "Resolve existing tutor settlement before refund reconciliation." }); return;
@@ -292,7 +305,7 @@ export const recordExternalRefundTransfer = async (req: AuthRequest, res: Respon
   try {
     await session.withTransaction(async () => {
       const held = await Booking.findOneAndUpdate(
-        { _id: booking._id, paymentStatus: "confirmed", studentTotal: booking.studentTotal, payoutStatus: { $nin: ["paid", "processing"] } },
+        { _id: booking._id, paymentStatus: booking.paymentStatus, studentTotal: booking.studentTotal, payoutStatus: { $nin: ["paid", "processing"] } },
         { $set: { payoutStatus: "held", payoutNote: "Tutor payout held while external refund is reviewed" } },
         { returnDocument: "after", session },
       );
@@ -374,13 +387,15 @@ export const verifyExternalRefundTransfer = async (req: AuthRequest, res: Respon
       const refund = await RefundRequest.findOne({ _id: current._id, status: "approved", settlementReference: settlementReference.trim(), settlementInitiatedBy: current.settlementInitiatedBy, settlementVerifiedBy: { $exists: false } }).session(session);
       if (!refund) throw Object.assign(new Error("Refund was already reconciled."), { statusCode: 409 });
       const booking = await Booking.findById(refund.booking).session(session);
-      if (!booking || booking.paymentStatus !== "confirmed" || Math.abs(refund.amount - booking.studentTotal) > 0.01 || ["paid", "processing"].includes(booking.payoutStatus)) {
+      const target = booking ? await settlementTarget(refund, booking, session) : null;
+      if (!booking || !target || ["paid", "processing"].includes(booking.payoutStatus)) {
         throw Object.assign(new Error("Original payment, amount or tutor settlement no longer matches."), { statusCode: 409 });
       }
-      booking.paymentStatus = "refunded";
-      booking.paymentNote = "Full refund independently reconciled against external settlement evidence";
+      const partialRefund = !!refund.sourceKey && !(booking.paymentStatus === "confirmed" && Math.abs(refund.amount - booking.studentTotal) <= 0.01);
+      booking.paymentStatus = target;
+      booking.paymentNote = target === "refunded" ? "Full refund independently reconciled against external settlement evidence" : "Partial refund independently reconciled against external settlement evidence";
       booking.payoutStatus = "held";
-      booking.payoutNote = "Tutor payout held after full student refund";
+      booking.payoutNote = partialRefund ? "Tutor payout held after partial student refund; finance must settle the adjusted payout" : "Tutor payout held after full student refund";
       await booking.save({ session });
       refund.status = "processed"; refund.processedAt = new Date();
       refund.settlementVerifiedBy = req.user?._id;
@@ -405,7 +420,7 @@ export const verifyExternalRefundTransfer = async (req: AuthRequest, res: Respon
       );
       await logAudit({ action: "external_refund_verified", actor: req.user?.name || "Finance", actorId: req.user?._id?.toString(),
         entity: "RefundRequest", targetId: current._id.toString(),
-        metadata: { reference: settlementReference.trim(), evidenceReference: verificationEvidence.trim() } }, session);
+        metadata: { reference: settlementReference.trim(), evidenceReference: verificationEvidence.trim(), amount: refund.amount, resultingPaymentStatus: target } }, session);
       settled = refund;
     });
   } catch (err: any) {

@@ -312,14 +312,15 @@ export default function BookingDisputePage() {
               </section>
             )}
 
-            {dispute.canAppeal && (
+            {dispute.status === "resolved" && dispute.resolution && !dispute.appeals.some((a) => a.party === dispute.yourSide) && (
               <section style={card} aria-labelledby="appeal-title">
                 <h2 id="appeal-title" style={{ margin: "0 0 6px", color: "#021550", fontSize: 18 }}>Appeal this decision</h2>
-                <p style={{ margin: "0 0 10px", color: "#64748b", fontSize: 13, lineHeight: 1.6 }}>Each side can appeal once. A different reviewer will look at the case again. The tutor payout is held again while an appeal is pending, unless it has already been paid out.</p>
+                <p style={{ margin: "0 0 10px", color: "#64748b", fontSize: 13, lineHeight: 1.6 }}>Each side can appeal once{dispute.appealDeadlineAt ? `, by ${formatDate(dispute.appealDeadlineAt)}` : ""}. A different reviewer will look at the case again. The tutor payout is held again while an appeal is pending, unless it has already been paid out.</p>
+                {!dispute.canAppeal && <p role="status" style={{ margin: "0 0 10px", color: "#b45309", fontSize: 13, lineHeight: 1.6, fontWeight: 600 }}>The appeal window closed on {dispute.appealDeadlineAt ? formatDate(dispute.appealDeadlineAt) : "the deadline"}. Please contact support: only an admin can reopen this dispute now.</p>}
                 <label htmlFor="appeal-reason" style={label}>Why do you disagree? *</label>
                 <textarea id="appeal-reason" value={appealReason} onChange={(e) => setAppealReason(e.target.value)} rows={4} maxLength={2000} style={{ ...input, resize: "vertical" }} aria-invalid={!!appealError} />
                 {appealError && <p role="alert" style={fieldError}>{appealError}</p>}
-                <div style={{ marginTop: 12 }}><button type="button" onClick={appeal} disabled={busy} style={{ ...btn, background: "#0329b2", color: "white", opacity: busy ? 0.7 : 1 }}>{busy ? "Filing…" : "File appeal"}</button></div>
+                <div style={{ marginTop: 12 }}><button type="button" onClick={appeal} disabled={busy || !dispute.canAppeal} style={{ ...btn, background: "#0329b2", color: "white", opacity: busy || !dispute.canAppeal ? 0.5 : 1, cursor: dispute.canAppeal ? "pointer" : "not-allowed" }}>{busy ? "Filing…" : "File appeal"}</button></div>
               </section>
             )}
           </>
