@@ -44,7 +44,7 @@ export const EVIDENCE_URL_TTL_SECONDS = 600;
 // Legacy attachments (uploaded before private storage; `private` not set) already
 // have a public url: they are returned unchanged but flagged `legacy: true`.
 const sanitizeAttachment = (a: any) => {
-  const { url, private: isPrivate, ...rest } = a;
+  const { url, private: isPrivate, migratedFromKey: _mk, migratedAt: _ma, ...rest } = a;
   return isPrivate ? { ...rest, private: true, legacy: false } : { ...rest, url, legacy: true };
 };
 export const serializeClaim = (claim: any): any => {
