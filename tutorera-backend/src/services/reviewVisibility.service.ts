@@ -4,6 +4,7 @@ import User from "../models/User.model";
 import AuditLog from "../models/AuditLog.model";
 import TutorApplicationStatusHistory from "../models/TutorApplicationStatusHistory.model";
 import { evaluateTutorActivation, policeIsRequired } from "./tutorActivation.service";
+import { shouldRetainVisibilityDuringReverification } from "./tutorReverification.service";
 
 /** Profile visibility, account lifecycle, audit and history are one write unit. */
 export async function synchronizeReviewVisibility(profileId: string, actor: {
@@ -17,21 +18,24 @@ export async function synchronizeReviewVisibility(profileId: string, actor: {
       const user = await User.findById(profile.user).session(session);
       if (!user) throw new Error("Tutor account not found.");
       const activation = await evaluateTutorActivation(user._id, { session });
-      const marketplace = activation.isEligible;
-      const home = marketplace && policeIsRequired(profile) && profile.policeVerificationStatus === "approved";
       const previousMarketplace = Boolean(profile.marketplaceEligible);
       const previousHome = Boolean(profile.homeTuitionEligible);
+      // Re-verification (audit T1): a live tutor in re-verification is not paused by a sync; only a rejection or safety block is.
+      const keepLive = shouldRetainVisibilityDuringReverification(profile, activation.checks);
+      const marketplace = activation.isEligible || (keepLive && previousMarketplace);
+      const home = (activation.isEligible && policeIsRequired(profile) && profile.policeVerificationStatus === "approved") || (keepLive && previousHome);
+      const nextTutorStatus = keepLive && !activation.isEligible ? profile.tutorStatus : activation.tutorStatus;
       const marketplaceChanged = marketplace !== previousMarketplace;
       const homeChanged = home !== previousHome;
       // Repair lifecycle drift even if flags already happen to be correct.
       const desiredAccountStatus = marketplace ? "verified" : user.accountStatus === "verified" ? "submitted" : user.accountStatus;
       const accountChanged = desiredAccountStatus !== user.accountStatus;
-      const statusChanged = profile.tutorStatus !== activation.tutorStatus;
+      const statusChanged = profile.tutorStatus !== nextTutorStatus;
       if (!marketplaceChanged && !homeChanged && !accountChanged && !statusChanged) return { profile, marketplace, home, marketplaceChanged, homeChanged };
       const now = new Date();
       profile.marketplaceEligible = marketplace;
       profile.homeTuitionEligible = home;
-      profile.tutorStatus = activation.tutorStatus;
+      profile.tutorStatus = nextTutorStatus;
       profile.set("marketplaceEligibleAt", marketplace ? profile.marketplaceEligibleAt || now : undefined);
       profile.set("homeTuitionEligibleAt", home ? profile.homeTuitionEligibleAt || now : undefined);
       profile.lastStatusChangeAt = now;
@@ -39,7 +43,7 @@ export async function synchronizeReviewVisibility(profileId: string, actor: {
       // Persist these strictly evaluated flags without allowing that bypass.
       await TutorProfile.updateOne({ _id: profile._id }, { $set: {
         marketplaceEligible: marketplace, homeTuitionEligible: home, lastStatusChangeAt: now,
-        tutorStatus: activation.tutorStatus,
+        tutorStatus: nextTutorStatus,
         ...(marketplace ? { marketplaceEligibleAt: profile.marketplaceEligibleAt } : {}),
         ...(home ? { homeTuitionEligibleAt: profile.homeTuitionEligibleAt } : {}),
       }, ...(!marketplace || !home ? { $unset: { ...(!marketplace ? { marketplaceEligibleAt: 1 } : {}), ...(!home ? { homeTuitionEligibleAt: 1 } : {}) } } : {}) }, { session, runValidators: true });

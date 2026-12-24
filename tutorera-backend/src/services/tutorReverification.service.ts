@@ -298,6 +298,25 @@ export function isReverificationInProgress(profile: { reverification?: { status?
   return status === "required" || status === "overdue" || status === "submitted";
 }
 
+const REJECTABLE_STATUS_FIELDS = ["cnicVerificationStatus", "degreeVerificationStatus", "demoVideoStatus", "policeVerificationStatus"] as const;
+
+/**
+ * Visibility syncs must not pause a tutor who is merely in re-verification
+ * ("stay visible until an admin REJECTS"). A real rejection (profile or any
+ * document) or a safety block (suspension, ban, re-verification hold) still
+ * lets the sync remove visibility.
+ */
+export function shouldRetainVisibilityDuringReverification(
+  profile: Record<string, any> | null | undefined,
+  safety: { accountNotSuspended: boolean; accountNotTerminated: boolean },
+): boolean {
+  if (!profile || !isReverificationInProgress(profile as any)) return false;
+  if (!safety.accountNotSuspended || !safety.accountNotTerminated) return false;
+  if (profile.suspendedAt || profile.reVerificationRequired) return false;
+  if (profile.verificationStatus === "rejected") return false;
+  return !REJECTABLE_STATUS_FIELDS.some((field) => profile[field] === "rejected");
+}
+
 export function buildTutorView(profile: Record<string, any> | null | undefined, now: Date = new Date()) {
   const state = profile?.reverification;
   const status: string = state?.status || "none";

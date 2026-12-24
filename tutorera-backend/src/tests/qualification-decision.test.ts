@@ -86,3 +86,35 @@ describe("atomic qualification reviews", () => {
     expect(await AdminVerificationReview.countDocuments({ decision: "pending" })).toBe(1);
   });
 });
+
+describe("degree rejection overrides a blanket approval exemption", () => {
+  const exemptFixture = async (exempt: boolean) => {
+    const input = await fixture();
+    await TutorProfile.updateOne({ _id: input.profileId }, { $set: { adminApprovalExempt: exempt, verificationStatus: "approved", isVerified: true } });
+    return input;
+  };
+
+  it("clears adminApprovalExempt on rejection and records it in the audit log", async () => {
+    const input = await exemptFixture(true);
+    const profile = (await commitQualificationDecision({ ...input, status: "rejected", reason: "Forged certificate" }))!;
+    expect(profile.adminApprovalExempt).toBe(false);
+    expect((await TutorProfile.findById(input.profileId).lean())?.adminApprovalExempt).toBe(false);
+    const audit = await AuditLog.findOne({ action: "degree_rejected" }).lean();
+    expect(audit?.metadata).toMatchObject({ status: "rejected", adminApprovalExemptCleared: true });
+  });
+
+  it("reports no exemption cleared for a tutor who was not exempt", async () => {
+    const input = await exemptFixture(false);
+    await commitQualificationDecision({ ...input, status: "rejected", reason: "Forged certificate" });
+    expect((await AuditLog.findOne({ action: "degree_rejected" }).lean())?.metadata).toMatchObject({ adminApprovalExemptCleared: false });
+  });
+
+  it("keeps the exemption on approval and on return to pending", async () => {
+    const input = await exemptFixture(true);
+    const approved = (await commitQualificationDecision(input))!;
+    expect(approved.adminApprovalExempt).toBe(true);
+    const pending = (await commitQualificationDecision({ ...input, status: "pending", reason: "Recheck",
+      expectedToken: qualificationReviewToken(approved.education[0]) }))!;
+    expect(pending.adminApprovalExempt).toBe(true);
+  });
+});

@@ -77,3 +77,49 @@ describe("atomic post-review visibility", () => {
     expect(await AuditLog.countDocuments()).toBe(2);
   });
 });
+
+describe("re-verification: a visibility sync does not pause a tutor until an admin rejects", () => {
+  // Grandfathered, non-exempt tutor whose documents are no longer approved (what the campaign leaves behind).
+  const liveInReverification = async (status: string, extra: Record<string, any> = {}) => {
+    const ctx = await fixture();
+    await synchronizeReviewVisibility(ctx.profile._id.toString(), ctx.actor);
+    await TutorProfile.updateOne({ _id: ctx.profile._id }, { $set: {
+      "reverification.status": status, adminApprovalExempt: false, degreeVerificationStatus: "pending", ...extra } });
+    return ctx;
+  };
+
+  it.each(["required", "overdue", "submitted"])("keeps a %s tutor live", async (status) => {
+    const { profile, user, actor } = await liveInReverification(status);
+    const result = (await synchronizeReviewVisibility(profile._id.toString(), actor))!;
+    expect(result).toMatchObject({ marketplace: true, home: true, marketplaceChanged: false, homeChanged: false });
+    expect(await TutorProfile.findById(profile._id).lean()).toMatchObject({ marketplaceEligible: true, homeTuitionEligible: true });
+    expect((await User.findById(user._id))!.accountStatus).toBe("verified");
+  });
+
+  it.each(["none", "verified"])("still pauses a tutor whose re-verification status is %s", async (status) => {
+    const { profile, actor } = await liveInReverification(status);
+    const result = (await synchronizeReviewVisibility(profile._id.toString(), actor))!;
+    expect(result.marketplace).toBe(false);
+    expect(await TutorProfile.findById(profile._id).lean()).toMatchObject({ marketplaceEligible: false, homeTuitionEligible: false });
+  });
+
+  it.each([
+    ["a rejected degree", { degreeVerificationStatus: "rejected" }],
+    ["a rejected CNIC", { cnicVerificationStatus: "rejected" }],
+    ["a rejected police certificate", { policeVerificationStatus: "rejected" }],
+    ["a rejected application", { verificationStatus: "rejected" }],
+  ])("a real admin rejection (%s) removes visibility", async (_label, extra) => {
+    const { profile, actor } = await liveInReverification("required", extra as Record<string, any>);
+    const result = (await synchronizeReviewVisibility(profile._id.toString(), actor))!;
+    expect(result.marketplace).toBe(false);
+    expect(await TutorProfile.findById(profile._id).lean()).toMatchObject({ marketplaceEligible: false });
+  });
+
+  it("a suspension still removes visibility during re-verification", async () => {
+    const { profile, user, actor } = await liveInReverification("required");
+    await User.updateOne({ _id: user._id }, { $set: { moderationStatus: "suspended" } });
+    const result = (await synchronizeReviewVisibility(profile._id.toString(), actor))!;
+    expect(result.marketplace).toBe(false);
+    expect((await TutorProfile.findById(profile._id).lean())?.marketplaceEligible).toBe(false);
+  });
+});
