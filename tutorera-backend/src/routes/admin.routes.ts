@@ -85,6 +85,7 @@ import {
   getTutor360,
   getGlobalAnalytics,
 } from "../controllers/adminControlTower.controller";
+import { listBillingDisputes, getBillingDisputeAdmin, adminOpenBillingDispute, resolveBillingDisputeAdmin, reopenBillingDisputeAdmin, reviewBillingDisputeAppeal } from "../controllers/billingDispute.controller";
 import taxConfigRoutes from "./admin/taxConfig.routes";
 import exchangeRateAdminRoutes from "./admin/exchangeRate.routes";
 import geographyAdminRoutes from "./admin/geography.routes";
@@ -144,6 +145,14 @@ router.post("/safety/cases/:id/dismiss", requirePermission("safety.resolve"), di
 
 // Disputed Bookings (finance triage)
 router.get("/disputes", requirePermission("claims.read"), getDisputedBookings);
+
+// Billing dispute policy (evidence gate, payout hold, outcomes, appeal)
+router.get("/billing-disputes", requirePermission("claims.read"), listBillingDisputes);
+router.post("/billing-disputes", requirePermission("claims.manage"), adminOpenBillingDispute);
+router.get("/billing-disputes/:id", requirePermission("claims.read"), getBillingDisputeAdmin);
+router.post("/billing-disputes/:id/resolve", requirePermission("claims.manage"), resolveBillingDisputeAdmin);
+router.post("/billing-disputes/:id/reopen", requirePermission("claims.manage"), reopenBillingDisputeAdmin);
+router.post("/billing-disputes/:id/appeal-review", requirePermission("claims.manage"), reviewBillingDisputeAppeal);
 
 // Global Analytics
 router.get("/global-analytics", requirePermission("analytics.read"), getGlobalAnalytics);

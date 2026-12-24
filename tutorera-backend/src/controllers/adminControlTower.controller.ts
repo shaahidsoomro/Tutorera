@@ -558,6 +558,11 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
     return;
   }
 
+  if (safetyCase.caseType === "billing_dispute") {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
+    return;
+  }
+
   // T5: Prevent re-resolving an already closed safety case
   if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
     res.status(409).json({
@@ -748,6 +753,11 @@ export const updateSafetyCaseStatus = async (req: AuthRequest, res: Response): P
     return;
   }
 
+  if (safetyCase.caseType === "billing_dispute" && ["action_taken", "dismissed"].includes(status)) {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
+    return;
+  }
+
   if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
     res.status(409).json({
       success: false,
@@ -779,6 +789,11 @@ export const dismissSafetyCase = async (req: AuthRequest, res: Response): Promis
   const safetyCase = await SafetyCase.findById(id);
   if (!safetyCase) {
     res.status(404).json({ success: false, message: "Safety case not found" });
+    return;
+  }
+
+  if (safetyCase.caseType === "billing_dispute") {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
     return;
   }
 
