@@ -102,6 +102,7 @@ const navSections: NavSection[] = [
       { href: "/admin/tutors",             label: "Tutors Directory",   icon: <BookOpen size={17} />,        permission: "tutor.read" },
       { href: "/admin/applications",       label: "Applications",       icon: <ClipboardList size={17} />,   permission: "tutor.read" },
       { href: "/admin/verifications",      label: "Verifications",      icon: <ShieldCheck size={17} />,     permission: "tutor.verify" },
+      { href: "/admin/tutor-reverification", label: "Re-verification",   icon: <ClipboardList size={17} />,   permission: "tutor.read" },
       { href: "/admin/tutor-ratings",      label: "Tutor Ratings",      icon: <Star size={17} />,            permission: "tutor.read" },
       { href: "/admin/supply-gaps",        label: "Supply Gaps",        icon: <TrendingDown size={17} />,    permission: "analytics.read" },
       { href: "/admin/liquidity",          label: "Liquidity Scores",   icon: <ActivitySquare size={17} />,  permission: "analytics.read" },

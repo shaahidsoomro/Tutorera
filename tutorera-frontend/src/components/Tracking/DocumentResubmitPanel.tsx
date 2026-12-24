@@ -9,6 +9,11 @@ import s from "./DocumentResubmitPanel.module.css";
 interface Props {
   components: VerificationComponents;
   policeRequired: boolean;
+  /**
+   * Components to offer even though their status is "approved". Used by the
+   * re-verification campaign, where an approved status has no document behind it.
+   */
+  documentNeeded?: Array<keyof VerificationComponents>;
   onResubmitted?: () => void;
 }
 
@@ -36,7 +41,7 @@ function StatusBadge({ status }: { status: string }) {
   return <span className={`${s.badge} ${s.badgeNeutral}`}>Not submitted</span>;
 }
 
-export function DocumentResubmitPanel({ components, policeRequired, onResubmitted }: Props) {
+export function DocumentResubmitPanel({ components, policeRequired, documentNeeded = [], onResubmitted }: Props) {
   const [files, setFiles] = useState<Partial<Record<DocConfig["key"], File>>>({});
   const [uploading, setUploading] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
@@ -46,7 +51,7 @@ export function DocumentResubmitPanel({ components, policeRequired, onResubmitte
   const visibleDocs = DOC_CONFIGS.filter((d) => {
     if (d.componentKey === "police" && !policeRequired) return false;
     const comp = components[d.componentKey];
-    if (comp.status === "approved") return false;
+    if (comp.status === "approved" && !documentNeeded.includes(d.componentKey)) return false;
     if (comp.status === "not_required") return false;
     return true;
   });
@@ -96,13 +101,16 @@ export function DocumentResubmitPanel({ components, policeRequired, onResubmitte
           {visibleDocs.map((doc) => {
             const comp = components[doc.componentKey];
             const isRejected = comp.status === "rejected";
+            const needsDocument = comp.status === "approved" && documentNeeded.includes(doc.componentKey);
             const selectedFile = files[doc.key];
             return (
               <div key={doc.key} className={`${s.docRow} ${isRejected ? s.docRowRejected : s.docRowPending}`}>
                 <div className={s.docInfo}>
                   <div className={s.docLabelRow}>
                     <span className={s.docLabel}>{doc.label}</span>
-                    <StatusBadge status={comp.status} />
+                    {needsDocument
+                      ? <span className={`${s.badge} ${s.badgeRejected}`}>Document needed</span>
+                      : <StatusBadge status={comp.status} />}
                   </div>
                   {isRejected && comp.rejectionReason && (
                     <div className={s.rejectionBox}>
