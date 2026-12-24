@@ -3,12 +3,19 @@ import { Types } from "mongoose";
 import { AuthRequest } from "../types";
 import GuaranteeClaim from "../models/GuaranteeClaim.model";
 import Booking from "../models/Booking.model";
+import Review from "../models/Review.model";
 import User from "../models/User.model";
 import sendEmail from "../utils/sendEmail";
 import { renderTransactionalEmail } from "../utils/emailBrand";
 import { formatMoney } from "../utils/emailTemplates";
 import { LEGAL_CONFIG } from "../config/legal";
 import { logAudit } from "../utils/logAudit";
+
+// "Complete evidence" has no richer definition in the model (no attachments),
+// so it is the fields the claim already has: a reason and a substantive statement.
+export const MIN_EVIDENCE_DETAILS_LENGTH = 20;
+export const isClaimEvidenceComplete = (claim: { reason?: string; details?: string }): boolean =>
+  Boolean(claim.reason?.trim()) && (claim.details?.trim().length ?? 0) >= MIN_EVIDENCE_DETAILS_LENGTH;
 
 // @desc    Submit a first session guarantee claim
 // @route   POST /api/guarantee/claim
@@ -188,6 +195,23 @@ export const updateClaimStatus = async (req: AuthRequest, res: Response): Promis
       message: `Claim already ${claim.status} — cannot transition to ${status}.`,
     });
     return;
+  }
+
+  // Approval gate: the student's feedback for this booking must exist (not
+  // rejected by an admin) and the claim's evidence must be complete. Rejection
+  // is never gated. Approval does NOT release the payout; it stays held until an
+  // admin explicitly releases or reverses it.
+  if (status === "approved") {
+    const studentId = (claim.student as { _id?: Types.ObjectId } | null)?._id ?? claim.student;
+    const feedback = await Review.exists({ booking: claim.booking, student: studentId, moderationStatus: { $ne: "rejected" } });
+    if (!feedback) {
+      res.status(409).json({ success: false, message: "Cannot approve: the student has not provided feedback for this booking." });
+      return;
+    }
+    if (!isClaimEvidenceComplete(claim)) {
+      res.status(409).json({ success: false, message: `Cannot approve: claim evidence is incomplete (a reason and at least ${MIN_EVIDENCE_DETAILS_LENGTH} characters of details are required).` });
+      return;
+    }
   }
 
   const now = new Date();

@@ -2,6 +2,7 @@ import { Response } from "express";
 import { AuthRequest } from "../types";
 import StudentRating from "../models/StudentRating.model";
 import Booking from "../models/Booking.model";
+import AuditLog from "../models/AuditLog.model";
 
 // @desc    Tutor rates a student
 // @route   POST /api/student-ratings
@@ -48,6 +49,39 @@ export const rateStudent = async (req: AuthRequest, res: Response): Promise<void
   });
 
   res.status(201).json({ success: true, message: "Student rated successfully.", studentRating });
+};
+
+// @desc    Admin approves/rejects a tutor->student rating
+// @route   PATCH /api/admin/student-ratings/:id/moderate
+// @access  Private (admin, tutor.quality_manage)
+export const moderateStudentRating = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { decision, note } = req.body || {};
+  if (!["approved", "rejected"].includes(decision)) {
+    res.status(400).json({ success: false, message: "Decision must be 'approved' or 'rejected'." });
+    return;
+  }
+  if (!(await StudentRating.exists({ _id: req.params.id }))) {
+    res.status(404).json({ success: false, message: "Student rating not found." });
+    return;
+  }
+  const updated = await StudentRating.findOneAndUpdate(
+    { _id: req.params.id, moderationStatus: "pending" },
+    { $set: { moderationStatus: decision, moderatedBy: req.user?._id, moderatedAt: new Date(), moderationNote: typeof note === "string" ? note.slice(0, 500) : undefined } },
+    { new: true },
+  );
+  if (!updated) {
+    res.status(409).json({ success: false, message: "Rating has already been moderated." });
+    return;
+  }
+  await AuditLog.create({
+    action: `student_rating_${decision}`,
+    actor: req.user?.name || "Admin",
+    actorId: req.user?._id?.toString(),
+    entity: "StudentRating",
+    targetId: updated.id,
+    metadata: { student: updated.student.toString(), booking: updated.booking.toString(), note },
+  });
+  res.status(200).json({ success: true, studentRating: updated });
 };
 
 // @desc    Get all student ratings (admin only)

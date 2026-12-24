@@ -9,6 +9,10 @@ export interface IReview extends Document {
   tutorResponse?: string;
   tutorRespondedAt?: Date;
   isVerifiedBooking: boolean;
+  moderationStatus: "pending" | "approved" | "rejected";
+  moderatedBy?: Types.ObjectId;
+  moderatedAt?: Date;
+  moderationNote?: string;
   createdAt: Date;
 }
 
@@ -22,6 +26,12 @@ const reviewSchema = new Schema<IReview>(
     tutorResponse: { type: String, trim: true, maxlength: 1000 },
     tutorRespondedAt: { type: Date },
     isVerifiedBooking: { type: Boolean, default: true },
+    // Admin review of post-service feedback. Records created before this field
+    // existed have none and are treated as approved (see PUBLIC_FEEDBACK_FILTER).
+    moderationStatus: { type: String, enum: ["pending", "approved", "rejected"], default: "pending" },
+    moderatedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    moderatedAt: { type: Date },
+    moderationNote: { type: String, trim: true, maxlength: 500 },
   },
   { timestamps: true }
 );

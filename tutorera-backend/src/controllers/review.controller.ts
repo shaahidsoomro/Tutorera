@@ -3,6 +3,8 @@ import { AuthRequest } from "../types";
 import Review from "../models/Review.model";
 import TutorProfile from "../models/TutorProfile.model";
 import Booking from "../models/Booking.model";
+import AuditLog from "../models/AuditLog.model";
+import { PUBLIC_FEEDBACK_FILTER, recomputeTutorRating } from "../services/feedbackModeration.service";
 
 // @desc    Create review
 // @route   POST /api/reviews/:tutorId
@@ -12,15 +14,17 @@ export const createReview = async (req: AuthRequest, res: Response): Promise<voi
   const tutorId = Array.isArray(req.params.tutorId) ? req.params.tutorId[0] : req.params.tutorId;
   const studentId = req.user?._id;
 
-  // Verify booking exists and is completed
+  // Verify booking exists and is completed. The student-side rater is the
+  // request owner: the parent on a parent-posted booking (the learner may not
+  // rate), otherwise the booking's student.
   const booking = await Booking.findOne({
     _id: bookingId,
-    student: studentId,
     tutor: tutorId,
     status: "completed",
   });
+  const raterId = booking ? (booking.parent ?? booking.student) : undefined;
 
-  if (!booking) {
+  if (!booking || String(raterId) !== String(studentId)) {
     res.status(400).json({ success: false, message: "No completed booking found for this tutor" });
     return;
   }
@@ -41,20 +45,9 @@ export const createReview = async (req: AuthRequest, res: Response): Promise<voi
     comment,
   });
 
-  // Update tutor average rating
-  const allReviews = await Review.find({ tutor: tutorId });
-  const avgRating = allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length;
-
-  await TutorProfile.findOneAndUpdate(
-    { user: tutorId },
-    {
-      averageRating: Math.round(avgRating * 10) / 10,
-      totalReviews: allReviews.length,
-    }
-  );
-  syncTutorBadges(tutorId as string).catch(() => {});
-
-  res.status(201).json({ success: true, message: "Review submitted successfully", review });
+  // New feedback starts "pending": it feeds the public rating only after an
+  // admin approves it (moderateTutorReview), so nothing to recompute here.
+  res.status(201).json({ success: true, message: "Review submitted for admin review", review });
 };
 
 // @desc    Get reviews for a tutor
@@ -66,9 +59,9 @@ export const getTutorReviews = async (req: AuthRequest, res: Response): Promise<
   const limitNum = Math.min(50, Math.max(1, parseInt(limit as string) || 10));
   const skip = (pageNum - 1) * limitNum;
 
-  const total = await Review.countDocuments({ tutor: req.params.tutorId });
+  const total = await Review.countDocuments({ tutor: req.params.tutorId, ...PUBLIC_FEEDBACK_FILTER });
 
-  const reviews = await Review.find({ tutor: req.params.tutorId })
+  const reviews = await Review.find({ tutor: req.params.tutorId, ...PUBLIC_FEEDBACK_FILTER })
     .populate("student", "name avatar")
     .sort("-createdAt")
     .skip(skip)
@@ -182,6 +175,42 @@ export async function syncTutorBadges(tutorUserId: string) {
     }
   );
 }
+
+// @desc    Admin approves/rejects a student->tutor review
+// @route   PATCH /api/admin/tutor-ratings/:id/moderate
+// @access  Private (admin, tutor.quality_manage)
+export const moderateTutorReview = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { decision, note } = req.body || {};
+  if (!["approved", "rejected"].includes(decision)) {
+    res.status(400).json({ success: false, message: "Decision must be 'approved' or 'rejected'." });
+    return;
+  }
+  if (!(await Review.exists({ _id: req.params.id }))) {
+    res.status(404).json({ success: false, message: "Review not found." });
+    return;
+  }
+  // Atomic pending->decision transition; legacy (no status) reviews are already public.
+  const updated = await Review.findOneAndUpdate(
+    { _id: req.params.id, moderationStatus: "pending" },
+    { $set: { moderationStatus: decision, moderatedBy: req.user?._id, moderatedAt: new Date(), moderationNote: typeof note === "string" ? note.slice(0, 500) : undefined } },
+    { new: true },
+  );
+  if (!updated) {
+    res.status(409).json({ success: false, message: "Review has already been moderated." });
+    return;
+  }
+  await recomputeTutorRating(updated.tutor);
+  syncTutorBadges(updated.tutor.toString()).catch(() => {});
+  await AuditLog.create({
+    action: `tutor_review_${decision}`,
+    actor: req.user?.name || "Admin",
+    actorId: req.user?._id?.toString(),
+    entity: "Review",
+    targetId: updated.id,
+    metadata: { tutor: updated.tutor.toString(), booking: updated.booking.toString(), note },
+  });
+  res.status(200).json({ success: true, review: updated });
+};
 
 // @desc    Get all tutor ratings (admin only)
 // @route   GET /api/admin/tutor-ratings
