@@ -531,11 +531,16 @@ export const toggleUserStatus = async (req: AuthRequest, res: Response): Promise
     res.status(404).json({ success: false, message: "User not found" });
     return;
   }
+  // Body: { reason (required, >=10 chars), suspendedUntil? , safetyCaseId? }.
+  // Deactivating without suspendedUntil is an indefinite suspension and needs
+  // an existing safetyCaseId; enforceAccountAction returns the 422 messages.
   const suspend = user.isActive;
-  const reason = typeof req.body?.reason === "string" && req.body.reason.trim()
-    ? req.body.reason.trim()
-    : suspend ? "Deactivated by administrator" : "Reactivated by administrator";
-  req.body = { action: suspend ? "suspend" : "reinstate", reason, suspendedUntil: req.body?.suspendedUntil };
+  req.body = {
+    action: suspend ? "suspend" : "reinstate",
+    reason: typeof req.body?.reason === "string" ? req.body.reason.trim() : "",
+    suspendedUntil: req.body?.suspendedUntil,
+    safetyCaseId: req.body?.safetyCaseId,
+  };
   await enforceAccountAction(req, res);
 };
 

@@ -1,6 +1,7 @@
 import User from "../models/User.model";
 import AccountEnforcement from "../models/AccountEnforcement.model";
 import { logAudit } from "./logAudit";
+import logger from "../config/logger";
 
 /**
  * Honour `suspendedUntil` (audit A7). No scheduled job lifts timed suspensions,
@@ -41,4 +42,32 @@ export async function liftExpiredSuspension(user: {
   user.suspendedUntil = undefined;
   user.suspendedAt = undefined;
   return true;
+}
+
+/**
+ * Scheduled job body: lift every expired timed suspension, in bounded batches.
+ * Idempotent and safe to run concurrently — each lift is an atomic conditional
+ * update in liftExpiredSuspension, so a second runner (or a login racing the
+ * job) simply finds nothing to do and writes no duplicate ledger row.
+ */
+export async function liftExpiredSuspensions(batchSize = 100, maxBatches = 20): Promise<{ lifted: number; scanned: number }> {
+  let lifted = 0;
+  let scanned = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const users = await User.find({ isActive: false, moderationStatus: "suspended", suspendedUntil: { $lte: new Date() } })
+      .select("_id name isActive moderationStatus suspendedUntil suspendedAt moderatedBy")
+      .limit(batchSize);
+    if (users.length === 0) break;
+    let liftedThisBatch = 0;
+    for (const user of users) {
+      scanned++;
+      try {
+        if (await liftExpiredSuspension(user)) { lifted++; liftedThisBatch++; }
+      } catch (err) {
+        logger.error({ err, userId: String(user._id) }, "Failed to lift expired suspension");
+      }
+    }
+    if (users.length < batchSize || liftedThisBatch === 0) break; // done, or only racing/failing rows remain
+  }
+  return { lifted, scanned };
 }

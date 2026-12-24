@@ -8,6 +8,7 @@ import { hasPermission, Permission } from "../config/rbac";
 import { logAudit } from "../utils/logAudit";
 
 type EnforcementAction = "suspend" | "ban" | "reinstate" | "delete";
+const MIN_REASON_LENGTH = 10;
 const permissionFor: Record<EnforcementAction, Permission> = { suspend: "users.suspend", ban: "users.ban", reinstate: "users.reinstate", delete: "users.delete" };
 
 function canManageTarget(req: AuthRequest, target: { _id: { toString(): string }; role?: string; adminRole?: string }, permission: Permission): string | null {
@@ -25,6 +26,11 @@ export const enforceAccountAction = async (req: AuthRequest, res: Response): Pro
   const suspendedUntil = req.body?.suspendedUntil ? new Date(req.body.suspendedUntil) : undefined;
   if (!(["suspend", "ban", "reinstate", "delete"] as string[]).includes(action)) { res.status(422).json({ success: false, message: "A valid enforcement action is required." }); return; }
   if (!reason || reason.length > 1000) { res.status(422).json({ success: false, message: "A reason of up to 1,000 characters is required." }); return; }
+  // Suspensions and reinstatements need a meaningful written reason (A7). An
+  // indefinite suspension (no end date) must also cite an existing safety case;
+  // a timed one needs only the reason. Bans/deletions always need a safety case.
+  if ((action === "suspend" || action === "reinstate") && reason.length < MIN_REASON_LENGTH) { res.status(422).json({ success: false, message: `A written reason of at least ${MIN_REASON_LENGTH} characters is required for a ${action}.` }); return; }
+  if (action === "suspend" && !suspendedUntil && !safetyCaseId) { res.status(422).json({ success: false, message: "An indefinite suspension must reference a safety case (safetyCaseId); otherwise provide a suspendedUntil end date." }); return; }
   if (action === "suspend" && suspendedUntil && (Number.isNaN(suspendedUntil.getTime()) || suspendedUntil <= new Date())) { res.status(422).json({ success: false, message: "Suspension expiry must be in the future." }); return; }
   const target = await User.findById(req.params.id);
   if (!target) { res.status(404).json({ success: false, message: "User not found." }); return; }

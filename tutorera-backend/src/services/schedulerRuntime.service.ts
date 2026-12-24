@@ -10,6 +10,7 @@ import { sendAgreementReminders } from "./legalAgreementReminder.service";
 import { sendMissingDocumentsReminders } from "./missingDocumentsReminder.service";
 import { refreshMinorStatus } from "./minorStatus.service";
 import { processEmailOutbox } from "./emailOutbox.service";
+import { liftExpiredSuspensions } from "../utils/suspensionExpiry";
 import logger from "../config/logger";
 
 export function runScheduledJob(name: ScheduledJobName, io?: Server, replayMeta?: ReplayMeta) {
@@ -23,6 +24,7 @@ export function runScheduledJob(name: ScheduledJobName, io?: Server, replayMeta?
     "agreement-reminder-delivery": () => sendAgreementReminders(io),
     "missing-document-reminder-delivery": () => sendMissingDocumentsReminders(io),
     "minor-status-refresh": () => refreshMinorStatus(),
+    "suspension-expiry-lift": () => liftExpiredSuspensions(),
   };
   const schedule = JOB_SCHEDULES.find((job) => job.name === name);
   if (!schedule) throw new Error("Unknown scheduled job");
