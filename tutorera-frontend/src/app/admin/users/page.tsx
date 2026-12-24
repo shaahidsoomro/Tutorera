@@ -3,7 +3,8 @@ import { UI_COLORS, STATUS_COLORS, TEXT_COLORS } from "@/lib/brand";
 import { useEffect, useState } from "react";
 import { ShieldAlert, Search } from "lucide-react";
 import api from "@/lib/axios";
-import { showSuccess, showError } from "@/lib/toast";
+import { showSuccess } from "@/lib/toast";
+import { apiErrorMessage, buildEnforcementPayload, MIN_ENFORCEMENT_REASON, validateEnforcement, type EnforcementFieldErrors } from "@/lib/account-enforcement";
 
 const C = UI_COLORS;
 
@@ -34,8 +35,12 @@ export default function UsersPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [pagination, setPagination] = useState({ page: 1, pages: 1, total: 0 });
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
-  const [enforcementAction, setEnforcementAction] = useState<"suspend" | "ban" | "reinstate">("suspend");
+  const [enforcementAction, setEnforcementAction] = useState<"suspend" | "reinstate">("suspend");
   const [enforcementReason, setEnforcementReason] = useState("");
+  const [suspendedUntil, setSuspendedUntil] = useState("");
+  const [safetyCaseId, setSafetyCaseId] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<EnforcementFieldErrors>({});
+  const [submitError, setSubmitError] = useState("");
   const [loadError, setLoadError] = useState("");
 
   const fetchUsers = (page: number = 1, searchTerm: string = search, role: string = roleFilter) => {
@@ -68,24 +73,29 @@ export default function UsersPage() {
     setSelectedUser(user);
     setEnforcementAction(user.moderationStatus === "suspended" ? "reinstate" : "suspend");
     setEnforcementReason("");
+    setSuspendedUntil("");
+    setSafetyCaseId("");
+    setFieldErrors({});
+    setSubmitError("");
   };
   const submitEnforcement = async () => {
-    if (!selectedUser || !enforcementReason.trim()) return;
+    if (!selectedUser) return;
     const action = enforcementAction;
-    const reason = enforcementReason.trim();
+    const values = { action, reason: enforcementReason, suspendedUntil, safetyCaseId };
+    const errors = validateEnforcement(values);
+    setFieldErrors(errors);
+    setSubmitError("");
+    if (Object.keys(errors).length > 0) return;
     setActionLoading(selectedUser._id);
     try {
-      const result = await api.post(`/admin/users/${selectedUser._id}/enforcement`, {
-        action,
-        reason,
-        ...(selectedUser.countryCode ? { countryCode: selectedUser.countryCode } : {}),
-      });
+      const result = await api.post(`/admin/users/${selectedUser._id}/enforcement`, buildEnforcementPayload(values, selectedUser.countryCode));
       const updated = result.data.user;
       setUsers(prev => prev.map(u => u._id === updated._id ? { ...u, isActive: updated.isActive, moderationStatus: updated.moderationStatus } : u));
       showSuccess(`Account ${action === "reinstate" ? "reinstated" : "suspended"}.`);
       setSelectedUser(null);
     } catch (err) {
-      showError(err, "Failed to update user status");
+      // 422 policy violations carry a specific message (reason length, safety case, end date); keep the dialog open and show it.
+      setSubmitError(apiErrorMessage(err, "Failed to update user status"));
     } finally {
       setActionLoading(null);
     }
@@ -278,20 +288,35 @@ export default function UsersPage() {
       )}
       {selectedUser && (
         <div role="dialog" aria-modal="true" aria-labelledby="account-enforcement-title" style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(2,21,80,.58)", display: "grid", placeItems: "center", padding: 16 }}>
-          <form onSubmit={(event) => { event.preventDefault(); submitEnforcement(); }} style={{ width: "min(100%, 480px)", background: C.surface, borderRadius: 12, padding: 24, boxShadow: "0 20px 48px rgba(2,21,80,.28)" }}>
+          <form noValidate onSubmit={(event) => { event.preventDefault(); submitEnforcement(); }} style={{ width: "min(100%, 480px)", maxHeight: "92vh", overflowY: "auto", background: C.surface, borderRadius: 12, padding: 24, boxShadow: "0 20px 48px rgba(2,21,80,.28)" }}>
             <h2 id="account-enforcement-title" style={{ color: C.primary, marginTop: 0 }}>Account enforcement</h2>
-            <p style={{ color: C.gray500 }}>Record a reason for action on {selectedUser.name}. Bans require a linked safety case in the API.</p>
+            <p style={{ color: C.gray500 }}>Record a written reason for action on {selectedUser.name}. Indefinite suspensions need a linked safety case; bans and deletions are handled from the Safety Cases page.</p>
+            {submitError && <div role="alert" style={{ marginBottom: 12, padding: "0.65rem 0.85rem", borderRadius: 8, backgroundColor: STATUS_COLORS.danger.bg, border: `1px solid ${STATUS_COLORS.danger.border}`, color: STATUS_COLORS.danger.color, fontSize: "0.85rem", fontWeight: 600 }}>{submitError}</div>}
             <label style={{ display: "block", fontWeight: 700, color: C.primary }}>Action
               <select value={enforcementAction} onChange={(event) => setEnforcementAction(event.target.value as typeof enforcementAction)} style={{ display: "block", width: "100%", marginTop: 6, padding: 10, border: `1px solid ${C.border}`, borderRadius: 6 }}>
                 <option value="suspend">Suspend access</option>{selectedUser.moderationStatus === "suspended" && <option value="reinstate">Reinstate account</option>}
               </select>
             </label>
-            <label style={{ display: "block", fontWeight: 700, color: C.primary, marginTop: 14 }}>Reason
-              <textarea autoFocus required maxLength={1000} value={enforcementReason} onChange={(event) => setEnforcementReason(event.target.value)} style={{ display: "block", width: "100%", minHeight: 100, boxSizing: "border-box", marginTop: 6, padding: 10, border: `1px solid ${C.border}`, borderRadius: 6 }} />
+            <label style={{ display: "block", fontWeight: 700, color: C.primary, marginTop: 14 }}>Reason (at least {MIN_ENFORCEMENT_REASON} characters)
+              <textarea autoFocus required maxLength={1000} value={enforcementReason} onChange={(event) => setEnforcementReason(event.target.value)} aria-invalid={!!fieldErrors.reason} aria-describedby={fieldErrors.reason ? "enforcement-reason-error" : undefined} style={{ display: "block", width: "100%", minHeight: 100, boxSizing: "border-box", marginTop: 6, padding: 10, border: `1px solid ${fieldErrors.reason ? STATUS_COLORS.danger.color : C.border}`, borderRadius: 6 }} />
             </label>
+            {fieldErrors.reason && <p id="enforcement-reason-error" role="alert" style={{ margin: "4px 0 0", color: STATUS_COLORS.danger.color, fontSize: "0.8rem" }}>{fieldErrors.reason}</p>}
+            {enforcementAction === "suspend" && (
+              <>
+                <label style={{ display: "block", fontWeight: 700, color: C.primary, marginTop: 14 }}>Suspension end date (optional)
+                  <input type="date" value={suspendedUntil} onChange={(event) => setSuspendedUntil(event.target.value)} min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)} aria-invalid={!!fieldErrors.suspendedUntil} aria-describedby="enforcement-until-hint" style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 6, padding: 10, border: `1px solid ${fieldErrors.suspendedUntil ? STATUS_COLORS.danger.color : C.border}`, borderRadius: 6 }} />
+                </label>
+                <p id="enforcement-until-hint" style={{ margin: "4px 0 0", color: C.gray500, fontSize: "0.75rem" }}>Leave empty for an indefinite suspension, which requires a safety case. The account is reinstated automatically at the end of the chosen day.</p>
+                {fieldErrors.suspendedUntil && <p role="alert" style={{ margin: "4px 0 0", color: STATUS_COLORS.danger.color, fontSize: "0.8rem" }}>{fieldErrors.suspendedUntil}</p>}
+                <label style={{ display: "block", fontWeight: 700, color: C.primary, marginTop: 14 }}>Safety case ID {suspendedUntil ? "(optional)" : "(required)"}
+                  <input type="text" value={safetyCaseId} onChange={(event) => setSafetyCaseId(event.target.value)} required={!suspendedUntil} placeholder="24-character case record ID" autoComplete="off" spellCheck={false} aria-invalid={!!fieldErrors.safetyCaseId} aria-describedby={fieldErrors.safetyCaseId ? "enforcement-case-error" : undefined} style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 6, padding: 10, border: `1px solid ${fieldErrors.safetyCaseId ? STATUS_COLORS.danger.color : C.border}`, borderRadius: 6, fontFamily: "monospace" }} />
+                </label>
+                {fieldErrors.safetyCaseId && <p id="enforcement-case-error" role="alert" style={{ margin: "4px 0 0", color: STATUS_COLORS.danger.color, fontSize: "0.8rem" }}>{fieldErrors.safetyCaseId}</p>}
+              </>
+            )}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 20 }}>
               <button type="button" onClick={() => setSelectedUser(null)} style={{ padding: "0.5rem 1.25rem", borderRadius: 6, border: `1px solid ${C.border}`, background: C.surface, color: C.primary, fontWeight: 700, cursor: "pointer", minHeight: 44 }}>Cancel</button>
-              <button type="submit" disabled={!enforcementReason.trim() || actionLoading === selectedUser._id} style={{ padding: "0.5rem 1.25rem", borderRadius: 6, border: "none", background: C.accent, color: "white", fontWeight: 700, cursor: "pointer", minHeight: 44 }}>{actionLoading === selectedUser._id ? "Saving…" : "Confirm"}</button>
+              <button type="submit" disabled={actionLoading === selectedUser._id} style={{ padding: "0.5rem 1.25rem", borderRadius: 6, border: "none", background: C.accent, color: "white", fontWeight: 700, cursor: "pointer", minHeight: 44 }}>{actionLoading === selectedUser._id ? "Saving…" : "Confirm"}</button>
             </div>
           </form>
         </div>
