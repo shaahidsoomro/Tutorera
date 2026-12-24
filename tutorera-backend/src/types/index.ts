@@ -40,6 +40,8 @@ export interface IUser extends Document {
   isTestAccount?: boolean;
   resetPasswordToken?: string;
   resetPasswordExpire?: Date;
+  resetPasswordAttempts?: number;
+  resetPasswordLockedUntil?: Date;
   referralCode?: string;
   referralCredit: number;
   referralCreditCurrency: string;

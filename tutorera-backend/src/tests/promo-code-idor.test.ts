@@ -18,6 +18,7 @@ import app from "../app";
 import User from "../models/User.model";
 import PromoCode from "../models/PromoCode.model";
 import PromoCodeRedemption from "../models/PromoCodeRedemption.model";
+import Booking from "../models/Booking.model";
 
 function tokenFor(userId: string): string {
   return jwt.sign({ id: userId }, process.env.JWT_SECRET as string, { expiresIn: "1h" });
@@ -33,6 +34,17 @@ async function makeUser(role: "student" | "parent" | "tutor", suffix: string) {
     isActive: true,
   });
   return { user, token: tokenFor(user.id) };
+}
+
+// /redeem derives the amount from a booking owned by the caller (audit M10).
+async function makeBooking(owner: { user: { _id: Types.ObjectId } }, role: "student" | "parent" = "student", amount = 500) {
+  const tutor = await User.create({ name: "T", email: `tutor-${Math.random()}@promo-idor.test`, password: "password123", role: "tutor" });
+  return Booking.create({
+    student: owner.user._id, ...(role === "parent" ? { parent: owner.user._id } : {}), tutor: tutor._id,
+    amount, finalAgreedRate: amount, pricingUnit: "hour", sessionCount: 1, subtotal: amount, studentFee: 0, tutorFee: 0, tax: 0,
+    studentTotal: amount, tutorNet: amount, feeConfig: { version: "test" }, platformFee: 0, tutorPayout: amount,
+    schedule: "Evening", teachingMode: "online", status: "upcoming",
+  });
 }
 
 async function makePromoCode(code: string, overrides: Partial<Record<string, unknown>> = {}) {
@@ -65,11 +77,13 @@ describe("promo code IDOR + authorization boundaries", () => {
   it("a tutor cannot redeem a promo code (role gate → 403, no PromoCodeRedemption row)", async () => {
     const tutor = await makeUser("tutor", "role-redeem");
     const promo = await makePromoCode("TUTORERA20");
+    const owner = await makeUser("student", "role-redeem-owner");
+    const booking = await makeBooking(owner);
 
     const res = await request(app)
       .post(`/api/v1/promo-codes/redeem`)
       .set("Authorization", `Bearer ${tutor.token}`)
-      .send({ code: "TUTORERA20", amount: 500 });
+      .send({ code: "TUTORERA20", bookingId: booking.id });
 
     expect(res.status).toBe(403);
     expect(await PromoCodeRedemption.countDocuments({ promoCode: promo._id })).toBe(0);
@@ -78,11 +92,12 @@ describe("promo code IDOR + authorization boundaries", () => {
   it("a parent cannot redeem a student-only code (applicableRoles enforced → 400)", async () => {
     const parent = await makeUser("parent", "role-mismatch");
     const promo = await makePromoCode("STUDENTONLY", { applicableRoles: ["student"] });
+    const booking = await makeBooking(parent, "parent");
 
     const res = await request(app)
       .post(`/api/v1/promo-codes/redeem`)
       .set("Authorization", `Bearer ${parent.token}`)
-      .send({ code: "STUDENTONLY", amount: 500 });
+      .send({ code: "STUDENTONLY", bookingId: booking.id });
 
     expect(res.status).toBe(400);
     expect(await PromoCodeRedemption.countDocuments({ promoCode: promo._id })).toBe(0);
@@ -91,17 +106,19 @@ describe("promo code IDOR + authorization boundaries", () => {
   it("per-user limit is enforced — second redemption on a once-per-user code is rejected", async () => {
     const student = await makeUser("student", "per-user-limit");
     const promo = await makePromoCode("ONCEONLY", { maxRedemptionsPerUser: 1 });
+    const bookingA = await makeBooking(student);
+    const bookingB = await makeBooking(student);
 
     const first = await request(app)
       .post(`/api/v1/promo-codes/redeem`)
       .set("Authorization", `Bearer ${student.token}`)
-      .send({ code: "ONCEONLY", amount: 500 });
+      .send({ code: "ONCEONLY", bookingId: bookingA.id });
     expect(first.status).toBe(200);
 
     const second = await request(app)
       .post(`/api/v1/promo-codes/redeem`)
       .set("Authorization", `Bearer ${student.token}`)
-      .send({ code: "ONCEONLY", amount: 500 });
+      .send({ code: "ONCEONLY", bookingId: bookingB.id });
 
     expect(second.status).toBe(400);
     // Exactly one redemption row for this user on this code.
@@ -116,12 +133,14 @@ describe("promo code IDOR + authorization boundaries", () => {
     const alice = await makeUser("student", "alice-scope");
     const bob = await makeUser("student", "bob-scope");
     await makePromoCode("SHAREDQUOTA", { maxRedemptionsPerUser: 1 });
+    const aliceBooking = await makeBooking(alice);
+    const bobBooking = await makeBooking(bob);
 
     // Alice redeems her one allowed use.
     const alicePost = await request(app)
       .post(`/api/v1/promo-codes/redeem`)
       .set("Authorization", `Bearer ${alice.token}`)
-      .send({ code: "SHAREDQUOTA", amount: 500 });
+      .send({ code: "SHAREDQUOTA", bookingId: aliceBooking.id });
     expect(alicePost.status).toBe(200);
 
     // Bob must still be able to redeem — Alice's row must not have
@@ -129,7 +148,7 @@ describe("promo code IDOR + authorization boundaries", () => {
     const bobPost = await request(app)
       .post(`/api/v1/promo-codes/redeem`)
       .set("Authorization", `Bearer ${bob.token}`)
-      .send({ code: "SHAREDQUOTA", amount: 500 });
+      .send({ code: "SHAREDQUOTA", bookingId: bobBooking.id });
 
     expect(bobPost.status).toBe(200);
   });
@@ -137,11 +156,12 @@ describe("promo code IDOR + authorization boundaries", () => {
   it("a deactivated code is refused even for valid user+amount (isActive gate)", async () => {
     const student = await makeUser("student", "inactive-gate");
     const promo = await makePromoCode("DISABLED", { isActive: false });
+    const booking = await makeBooking(student);
 
     const res = await request(app)
       .post(`/api/v1/promo-codes/redeem`)
       .set("Authorization", `Bearer ${student.token}`)
-      .send({ code: "DISABLED", amount: 500 });
+      .send({ code: "DISABLED", bookingId: booking.id });
 
     expect(res.status).toBe(400);
     expect(await PromoCodeRedemption.countDocuments({ promoCode: promo._id })).toBe(0);
@@ -153,11 +173,12 @@ describe("promo code IDOR + authorization boundaries", () => {
       validFrom: new Date(Date.now() - 24 * 60 * 60 * 1000),
       validUntil: new Date(Date.now() - 60_000),
     });
+    const booking = await makeBooking(student);
 
     const res = await request(app)
       .post(`/api/v1/promo-codes/redeem`)
       .set("Authorization", `Bearer ${student.token}`)
-      .send({ code: "EXPIRED", amount: 500 });
+      .send({ code: "EXPIRED", bookingId: booking.id });
 
     expect(res.status).toBe(400);
     expect(await PromoCodeRedemption.countDocuments({ promoCode: promo._id })).toBe(0);
