@@ -1184,6 +1184,14 @@ export const promoteUser = async (req: AuthRequest, res: Response): Promise<void
     return;
   }
 
+  // There is no implicit admin role: promoting to admin must name one (or the
+  // target must already hold one), otherwise the account would be an admin
+  // with no defined scope.
+  if (role === "admin" && !adminRole && !target.adminRole) {
+    res.status(400).json({ success: false, message: "adminRole is required when promoting a user to admin." });
+    return;
+  }
+
   const prevRole = target.role;
   const prevAdminRole = target.adminRole;
 
