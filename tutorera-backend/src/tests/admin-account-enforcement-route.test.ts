@@ -24,7 +24,7 @@ describe("admin account enforcement route", () => {
     const suspended = await request(app)
       .post(enforcementPath)
       .set("Authorization", `Bearer ${admin.token}`)
-      .send({ action: "suspend", reason: "Awaiting safety review" })
+      .send({ action: "suspend", reason: "Awaiting safety review", suspendedUntil: new Date(Date.now() + 86400_000).toISOString() })
       .expect(200);
     expect(suspended.body.user).toMatchObject({ isActive: false, moderationStatus: "suspended" });
 

@@ -22,6 +22,7 @@ import Request from "../models/Request.model";
 import Review from "../models/Review.model";
 import { creditReferrerOnFirstBooking } from "../controllers/referral.controller";
 import { logAudit } from "../utils/logAudit";
+import { enforceAccountAction } from "./accountModeration.controller";
 import { isBookingInPayoutBatch } from "../services/payout.service";
 import AuditLog from "../models/AuditLog.model";
 import EmailLog from "../models/EmailLog.model";
@@ -520,24 +521,27 @@ export const getAllUsers = async (req: AuthRequest, res: Response): Promise<void
 // @route   PATCH /api/admin/users/:id/status
 // @access  Private (admin)
 export const toggleUserStatus = async (req: AuthRequest, res: Response): Promise<void> => {
-  const user = await User.findById(req.params.id);
+  // Account moderation goes through the enforcement ledger (A7): deactivating
+  // is a suspension and activating is a reinstatement, with moderationStatus,
+  // an AccountEnforcement row, session revocation and the shared permission /
+  // self-target / admin-target / country-scope checks. Bans, deletions and
+  // safety-case-linked actions stay on POST /users/:id/enforcement.
+  const user = await User.findById(req.params.id).select("isActive");
   if (!user) {
     res.status(404).json({ success: false, message: "User not found" });
     return;
   }
-  user.isActive = !user.isActive;
-  await user.save();
-
-  await logAudit({
-    action: user.isActive ? "user_activated" : "user_deactivated",
-    actor: req.user?.name || "Admin",
-    actorId: req.user?._id?.toString(),
-    entity: "User",
-    targetId: user._id.toString(),
-    targetName: user.name,
-  });
-
-  res.status(200).json({ success: true, message: `User ${user.isActive ? "activated" : "deactivated"}` });
+  // Body: { reason (required, >=10 chars), suspendedUntil? , safetyCaseId? }.
+  // Deactivating without suspendedUntil is an indefinite suspension and needs
+  // an existing safetyCaseId; enforceAccountAction returns the 422 messages.
+  const suspend = user.isActive;
+  req.body = {
+    action: suspend ? "suspend" : "reinstate",
+    reason: typeof req.body?.reason === "string" ? req.body.reason.trim() : "",
+    suspendedUntil: req.body?.suspendedUntil,
+    safetyCaseId: req.body?.safetyCaseId,
+  };
+  await enforceAccountAction(req, res);
 };
 
 // @desc    Get all bookings
@@ -1121,7 +1125,7 @@ export const updateBookingStatus = async (
 
    // ── Trigger referral credit when admin marks booking as completed ──
    if (status === "completed" && previousStatus !== "completed" && booking.isFirstSession) {
-     await creditReferrerOnFirstBooking(booking.student.toString());
+     await creditReferrerOnFirstBooking(String((booking.student as any)?._id ?? booking.student));
    }
 
   // The lifecycle worker sends one delayed, idempotent review invitation
@@ -1136,13 +1140,13 @@ export const updateBookingStatus = async (
   };
 
   if (statusMessages[status]) {
-    await sendNotification(io, booking.student.toString(), {
+    await sendNotification(io, String((booking.student as any)?._id ?? booking.student), {
       title: "📅 Booking Update",
       message: statusMessages[status],
       type: "booking",
       link: "/dashboard",
     });
-    await sendNotification(io, booking.tutor.toString(), {
+    await sendNotification(io, String((booking.tutor as any)?._id ?? booking.tutor), {
       title: "📅 Booking Update",
       message: statusMessages[status],
       type: "booking",

@@ -87,6 +87,10 @@ const userSchema = new Schema<IUser>(
     isTestAccount: { type: Boolean, default: false, index: true },
     resetPasswordToken: String,
     resetPasswordExpire: Date,
+    // Per-account guess counter for the emailed reset code. Lives in the DB so
+    // it survives restarts/eviction and applies across IPs (audit A9).
+    resetPasswordAttempts: { type: Number, default: 0 },
+    resetPasswordLockedUntil: Date,
     referralCode: { type: String, unique: true, sparse: true },
     referralCredit: { type: Number, default: 0 },
     // Currency of this user's referral balance. Legacy balances predate the
