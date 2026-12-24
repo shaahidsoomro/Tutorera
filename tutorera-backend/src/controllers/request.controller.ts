@@ -43,6 +43,8 @@ import {
   REQUEST_EXTENSION_DAYS,
 } from "../config/marketplace";
 
+import { IN_PERSON_TEACHING_MODE_VALUES, isInPersonTeachingMode } from "../utils/teachingMode";
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -273,8 +275,8 @@ export const getAllRequests = async (req: AuthRequest, res: Response): Promise<v
   if (teachingMode && teachingMode !== "all") {
     if (teachingMode === "online") {
       filter.teachingMode = { $in: ["online", "both"] };
-    } else if (teachingMode === "in_person" || teachingMode === "home") {
-      filter.teachingMode = { $in: ["in_person", "home", "both"] };
+    } else if (isInPersonTeachingMode(teachingMode)) {
+      filter.teachingMode = { $in: [...IN_PERSON_TEACHING_MODE_VALUES, "both"] };
     } else {
       filter.teachingMode = teachingMode;
     }
@@ -1506,8 +1508,8 @@ export const getPublicRequestsPreview = async (req: ExpressRequest, res: Respons
   if (teachingMode && teachingMode !== "all") {
     if (teachingMode === "online") {
       filter.teachingMode = { $in: ["online", "both"] };
-    } else if (teachingMode === "in_person" || teachingMode === "home") {
-      filter.teachingMode = { $in: ["in_person", "home", "both"] };
+    } else if (isInPersonTeachingMode(teachingMode)) {
+      filter.teachingMode = { $in: [...IN_PERSON_TEACHING_MODE_VALUES, "both"] };
     } else {
       filter.teachingMode = String(teachingMode);
     }

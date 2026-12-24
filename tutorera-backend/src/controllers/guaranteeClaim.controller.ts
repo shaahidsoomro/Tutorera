@@ -59,8 +59,9 @@ export const submitClaim = async (req: AuthRequest, res: Response): Promise<void
 
   // Hold the tutor payout on this booking while the claim is open so money
   // cannot be paid out before the guarantee remedy is decided.
-  await Booking.findByIdAndUpdate(
-    bookingId,
+  // Never touch a payout that has already been released/paid.
+  await Booking.findOneAndUpdate(
+    { _id: bookingId, payoutStatus: { $in: ["pending", "approved", "failed"] } },
     { $set: { payoutStatus: "held", payoutNote: "Guarantee claim open — payout held" } },
   );
 
@@ -200,9 +201,11 @@ export const updateClaimStatus = async (req: AuthRequest, res: Response): Promis
   // Rejected → release hold so the tutor can be paid.
   // Approved → keep the hold while the refund/credit is processed.
   if (status === "rejected") {
-    await Booking.findByIdAndUpdate(claim.booking, {
-      $set: { payoutStatus: "pending", payoutNote: "Guarantee claim rejected — payout released" },
-    });
+    // Only release a hold this claim placed; never resurrect a paid/processing payout.
+    await Booking.findOneAndUpdate(
+      { _id: claim.booking, payoutStatus: "held" },
+      { $set: { payoutStatus: "pending", payoutNote: "Guarantee claim rejected — payout released" } },
+    );
   }
 
   await logAudit({

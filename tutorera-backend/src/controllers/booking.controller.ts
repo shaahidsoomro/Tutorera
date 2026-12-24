@@ -574,7 +574,24 @@ export const raiseBookingDispute = async (req: AuthRequest, res: Response): Prom
     return;
   }
 
-  const existingCase = await SafetyCase.findOne({ booking: booking._id });
+  // Disputes only make sense once money has moved and before it is settled.
+  const DISPUTABLE_PAYMENT_STATES = ["confirmed", "chargeback"];
+  const previousPaymentStatus = booking.paymentStatus || "pending";
+  if (!DISPUTABLE_PAYMENT_STATES.includes(previousPaymentStatus)) {
+    res.status(409).json({
+      success: false,
+      code: "INVALID_PAYMENT_STATE_FOR_DISPUTE",
+      message: `A dispute cannot be raised on a booking with payment status "${previousPaymentStatus}".`,
+    });
+    return;
+  }
+
+  // Only another billing dispute blocks this one; safety reports on the same
+  // booking are independent. Pre-caseType disputes were stored as student_protection.
+  const existingCase = await SafetyCase.findOne({
+    booking: booking._id,
+    $or: [{ caseType: "billing_dispute" }, { caseType: { $exists: false }, category: "student_protection" }],
+  });
   if (existingCase) {
     res.status(409).json({ success: false, message: "A dispute is already open for this booking.", caseId: existingCase.caseId });
     return;
@@ -583,18 +600,38 @@ export const raiseBookingDispute = async (req: AuthRequest, res: Response): Prom
   const reportedUserId = isStudent ? booking.tutor : booking.student;
   const caseId = `SC-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
-  const safetyCase = await SafetyCase.create({
-    caseId,
-    reporter: userId,
-    reportedUser: reportedUserId,
-    booking: booking._id,
-    category: "student_protection",
-    severity: "medium",
-    evidence: details ? [{ type: "message", note: details.slice(0, 2000), submittedAt: new Date() }] : [],
-    internalNotes: [{ author: userId, text: `Dispute raised by ${isStudent ? "student" : "tutor"}: ${reason.trim()}`, createdAt: new Date() }],
-  });
+  // Atomically claim the payment-state transition so concurrent requests/state changes cannot race.
+  const flipped = await Booking.findOneAndUpdate(
+    { _id: booking._id, paymentStatus: previousPaymentStatus },
+    { $set: { paymentStatus: "disputed" } },
+    { returnDocument: "after" }
+  );
+  if (!flipped) {
+    res.status(409).json({ success: false, code: "INVALID_PAYMENT_STATE_FOR_DISPUTE", message: "Booking payment state changed. Please refresh and try again." });
+    return;
+  }
 
-  await Booking.findByIdAndUpdate(booking._id, { $set: { paymentStatus: "disputed" } });
+  let safetyCase;
+  try {
+    safetyCase = await SafetyCase.create({
+      caseId,
+      reporter: userId,
+      reportedUser: reportedUserId,
+      booking: booking._id,
+      category: "student_protection",
+      caseType: "billing_dispute",
+      severity: "medium",
+      evidence: details ? [{ type: "message", note: details.slice(0, 2000), submittedAt: new Date() }] : [],
+      internalNotes: [{ author: userId, text: `Dispute raised by ${isStudent ? "student" : "tutor"}: ${reason.trim()}`, createdAt: new Date() }],
+    });
+  } catch (err) {
+    await Booking.findOneAndUpdate({ _id: booking._id, paymentStatus: "disputed" }, { $set: { paymentStatus: previousPaymentStatus } });
+    if ((err as { code?: number }).code === 11000) {
+      res.status(409).json({ success: false, message: "A dispute is already open for this booking." });
+      return;
+    }
+    throw err;
+  }
 
   await logAudit({
     action: "booking_dispute_raised",
