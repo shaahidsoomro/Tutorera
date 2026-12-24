@@ -32,6 +32,12 @@ export interface IGuaranteeClaim extends Document {
   adminNote: string;
   resolvedAt?: Date;
   resolvedBy?: Types.ObjectId;
+  // Remedy chosen on approval. "refund" = returned through a RefundRequest (that path owns any tutor recovery);
+  // "credit" = money value returned outside the refund path (the claim itself raises the tutor recovery when the
+  // payout is already processing/paid); "none"/"replacement_session" carry no money.
+  remedyType?: "none" | "refund" | "credit" | "replacement_session";
+  remedyAmount?: number;
+  tutorRecovery?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -64,6 +70,9 @@ const guaranteeClaimSchema = new Schema<IGuaranteeClaim>(
     evidence: { type: evidenceSchema },
     status:  { type: String, enum: ["pending", "approved", "rejected"], default: "pending" },
     adminNote: { type: String, default: "" },
+    remedyType: { type: String, enum: ["none", "refund", "credit", "replacement_session"] },
+    remedyAmount: { type: Number, min: 0 },
+    tutorRecovery: { type: Schema.Types.ObjectId, ref: "TutorRecovery" },
   },
   { timestamps: true }
 );

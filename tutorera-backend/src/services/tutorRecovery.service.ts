@@ -5,6 +5,8 @@ import TutorPayout, { IPayoutRecoveryOffset, ITutorPayout, PayoutState } from ".
 import TutorRecovery, { ITutorRecovery, TutorRecoverySource, TutorRecoveryStatus } from "../models/TutorRecovery.model";
 import { logAudit } from "../utils/logAudit";
 import { fromCents, toCents } from "../utils/money";
+import { NotificationService } from "./notification.service";
+import logger from "../config/logger";
 
 /** Receivables with no recovery progress for this many days are flagged `staleRecovery` (read-only visibility). */
 export const STALE_RECOVERY_DAYS = 90;
@@ -49,6 +51,35 @@ function requireReason(reason: unknown, field = "reason"): string {
 
 // ───────────────────────────── Creation ─────────────────────────────
 
+/** Receivables that still represent money owed or already recovered for a refund (cancelled/written-off do not cover it). */
+const COVERING_STATUSES: TutorRecoveryStatus[] = ["pending_batch", "open", "partially_recovered", "recovered"];
+
+/**
+ * Cross-source guard: returns the receivable that already covers this booking + amount (any source), or null.
+ * One refunded amount must produce exactly one receivable, whichever flow (refund path, dispute, claim) raised it.
+ * `ignoreSource`: same-source receivables are governed by the unique (source, sourceId) key instead.
+ */
+export async function hasRecoveryForBookingAmount(bookingId: Id, amount: number, session?: mongoose.ClientSession, ignoreSource?: TutorRecoverySource): Promise<ITutorRecovery | null> {
+  const cents = toCents(amount);
+  const candidates = await TutorRecovery.find({ booking: oid(bookingId), status: { $in: COVERING_STATUSES } }).session(session ?? null);
+  return candidates.find((r) => toCents(r.amountOwed) === cents && r.source !== ignoreSource) ?? null;
+}
+
+/** Best-effort tutor notification (generic wording, no student identity). Call after the creating transaction commits. */
+export async function notifyTutorRecoveryCreated(recovery: Pick<ITutorRecovery, "_id" | "tutor" | "currency" | "amountOwed">): Promise<void> {
+  try {
+    await NotificationService.publishEvent(String(recovery.tutor), "payout.recovery_created", {
+      title: "An amount will be recovered from your next payout",
+      message: `A refund was issued after your payout, so ${recovery.currency} ${recovery.amountOwed} will be recovered from your next payout(s). You can see the details under "Amounts owed".`,
+      type: "payout",
+      relatedEntityType: "TutorRecovery",
+      relatedEntityId: String(recovery._id),
+    });
+  } catch (err) {
+    logger.error({ err, recovery: String(recovery._id) }, "Failed to notify tutor of recovery");
+  }
+}
+
 export interface CreateTutorRecoveryInput {
   bookingId: Id;
   source: TutorRecoverySource;
@@ -89,6 +120,12 @@ export async function createTutorRecovery(input: CreateTutorRecoveryInput): Prom
     }
     return { recovery: existing, created: false };
   }
+
+  // Serialise concurrent creators for one booking (any source): a real write on the booking row makes a second
+  // transaction write-conflict and retry, after which the guard below sees the first receivable.
+  if (session) await Booking.updateOne({ _id: bookingId }, { $set: { updatedAt: new Date() } }, { session, timestamps: false });
+  const covering = await hasRecoveryForBookingAmount(bookingId, input.amountOwed, session, input.source);
+  if (covering) return { recovery: covering, created: false };
 
   if (!["processing", "paid"].includes(booking.payoutStatus)) {
     throw new RecoveryError(409, "RECOVERY_NOT_APPLICABLE", "A tutor recovery applies only when the payout is already processing or paid");
@@ -144,6 +181,8 @@ export async function createTutorRecovery(input: CreateTutorRecoveryInput): Prom
     targetId: recovery._id.toString(),
     metadata: { source: input.source, sourceId: sourceId.toString(), booking: bookingId.toString(), tutor: String(booking.tutor), currency, amountOwed: fromCents(owedC) },
   }, session);
+  // With a caller session the notification must wait for the commit: the caller invokes notifyTutorRecoveryCreated.
+  if (!session) await notifyTutorRecoveryCreated(recovery);
   return { recovery, created: true };
 }
 

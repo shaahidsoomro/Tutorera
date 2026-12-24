@@ -642,6 +642,15 @@ export const NOTIFICATION_EVENT_REGISTRY: Record<string, EventRegistryEntry> = {
     isTransactional: true,
     description: "Payout fully applied to an outstanding tutor recovery; no transfer due",
   },
+  "payout.recovery_created": {
+    event: "payout.recovery_created",
+    category: "payout",
+    audience: ["tutor"],
+    channels: { inApp: true, push: false, email: false, sms: false },
+    priority: "normal",
+    isTransactional: true,
+    description: "An amount from an earlier refund will be recovered from the tutor's next payout(s)",
+  },
   "payout.held": {
     event: "payout.held",
     category: "payout",

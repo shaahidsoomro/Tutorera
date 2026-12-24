@@ -1,5 +1,8 @@
 import { Response } from "express";
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
+import RefundRequest from "../models/RefundRequest.model";
+import { RecoveryError, createTutorRecovery, notifyTutorRecoveryCreated } from "../services/tutorRecovery.service";
+import { toCents } from "../utils/money";
 import { AuthRequest } from "../types";
 import GuaranteeClaim from "../models/GuaranteeClaim.model";
 import Booking from "../models/Booking.model";
@@ -355,6 +358,9 @@ export const getAllClaims = getClaims;
 // @access  Private (admin)
 export const updateClaimStatus = async (req: AuthRequest, res: Response): Promise<void> => {
   const { status, adminNote } = req.body;
+  const remedyType = ["none", "refund", "credit", "replacement_session"].includes(req.body?.remedyType) ? (req.body.remedyType as "none" | "refund" | "credit" | "replacement_session") : "none";
+  const remedyAmount = Number(req.body?.remedyAmount);
+  const acknowledgeRecovery = req.body?.acknowledgeRecovery === true;
 
   if (!["approved", "rejected"].includes(status)) {
     res.status(400).json({ success: false, message: "Status must be 'approved' or 'rejected'." });
@@ -394,33 +400,85 @@ export const updateClaimStatus = async (req: AuthRequest, res: Response): Promis
     }
   }
 
-  const now = new Date();
-  claim.status = status;
-  claim.adminNote = adminNote || "";
-  claim.resolvedAt = now;
-  claim.resolvedBy = req.user?._id;
-  await claim.save();
-
-  // Release or maintain the payout hold based on the decision.
-  // Rejected → release hold so the tutor can be paid.
-  // Approved → keep the hold while the refund/credit is processed.
-  if (status === "rejected") {
-    // Only release a hold this claim placed; never resurrect a paid/processing payout.
-    await Booking.findOneAndUpdate(
-      { _id: claim.booking, payoutStatus: "held" },
-      { $set: { payoutStatus: "pending", payoutNote: "Guarantee claim rejected — payout released" } },
-    );
+  // Tutor-recovery rule: a receivable is created from a claim ONLY when (1) it is approved with a monetary remedy of
+  // type "credit" (money value returned to the student outside the refund path) with an explicit amount, (2) the booking
+  // payout is already processing/paid, (3) the admin acknowledged recovery, and (4) no RefundRequest exists for the
+  // booking (the refund path owns the receivable for refunds: remedyType "refund" or any existing request). Nothing is
+  // created otherwise; createTutorRecovery is idempotent per claim and guards across sources.
+  const monetary = status === "approved" && (remedyType === "credit" || remedyType === "refund");
+  if (monetary && !(Number.isFinite(remedyAmount) && remedyAmount > 0 && toCents(remedyAmount) <= toCents(((await Booking.findById(claim.booking).select("studentTotal"))?.studentTotal) ?? 0))) {
+    res.status(400).json({ success: false, message: "A monetary remedy needs remedyAmount > 0 and not above what the student paid for the booking." });
+    return;
   }
 
-  await logAudit({
-    action: `guarantee_claim_${status}`,
-    actor: req.user?.name || "Admin",
-    actorId: req.user?._id?.toString(),
-    entity: "GuaranteeClaim",
-    targetId: claim._id.toString(),
-    targetName: (claim.student as { name?: string } | null)?.name || claim.student?.toString(),
-    metadata: { bookingId: claim.booking.toString(), decision: status, adminNote },
-  });
+  const now = new Date();
+  const session = await mongoose.startSession();
+  let recoveryNote = "none";
+  let createdRecovery: Awaited<ReturnType<typeof createTutorRecovery>>["recovery"] | undefined;
+  try {
+    await session.withTransaction(async () => {
+      createdRecovery = undefined;
+      recoveryNote = "none";
+      // Atomic pending -> decided transition: a replayed or concurrent decision matches nothing.
+      const decided = await GuaranteeClaim.findOneAndUpdate(
+        { _id: claim._id, status: "pending" },
+        { $set: { status, adminNote: adminNote || "", resolvedAt: now, resolvedBy: req.user?._id, ...(status === "approved" ? { remedyType, ...(monetary ? { remedyAmount } : {}) } : {}) } },
+        { returnDocument: "after", session },
+      );
+      if (!decided) throw Object.assign(new Error("Claim already decided."), { statusCode: 409 });
+
+      // Release or maintain the payout hold based on the decision.
+      // Rejected → release hold so the tutor can be paid.
+      // Approved → keep the hold (released only by an explicit admin action); a paid/processing payout is never touched.
+      if (status === "rejected") {
+        // Only release a hold this claim placed; never resurrect a paid/processing payout.
+        await Booking.findOneAndUpdate(
+          { _id: claim.booking, payoutStatus: "held" },
+          { $set: { payoutStatus: "pending", payoutNote: "Guarantee claim rejected — payout released" } },
+          { session },
+        );
+      } else if (monetary) {
+        const booking = await Booking.findById(claim.booking).select("payoutStatus").session(session);
+        if (!booking || !["processing", "paid"].includes(booking.payoutStatus)) {
+          recoveryNote = "payout_unpaid_no_recovery";
+        } else if (remedyType === "refund" || (await RefundRequest.exists({ booking: claim.booking, status: { $ne: "rejected" } }).session(session))) {
+          recoveryNote = "refund_path_owns_recovery";
+        } else if (!acknowledgeRecovery) {
+          throw new RecoveryError(409, "RECOVERY_ACKNOWLEDGEMENT_REQUIRED", "The tutor payout is already processing/paid. Resubmit with acknowledgeRecovery: true to approve the monetary remedy and recover the amount from the tutor's next payout.");
+        } else {
+          const { recovery, created } = await createTutorRecovery({
+            bookingId: claim.booking, source: "guarantee_claim", sourceId: claim._id, amountOwed: remedyAmount,
+            createdBy: req.user?._id, note: "First-session guarantee claim approved with a monetary remedy after the tutor payout was processing/paid", session,
+          });
+          await GuaranteeClaim.updateOne({ _id: claim._id }, { $set: { tutorRecovery: recovery._id } }, { session });
+          claim.tutorRecovery = recovery._id as Types.ObjectId;
+          recoveryNote = created ? "recovery_created" : "recovery_already_exists";
+          if (created) createdRecovery = recovery;
+        }
+      }
+      claim.status = status;
+      claim.adminNote = adminNote || "";
+      claim.resolvedAt = now;
+      claim.resolvedBy = req.user?._id;
+      claim.remedyType = status === "approved" ? remedyType : undefined;
+      claim.remedyAmount = monetary ? remedyAmount : undefined;
+
+      await logAudit({
+        action: `guarantee_claim_${status}`,
+        actor: req.user?.name || "Admin",
+        actorId: req.user?._id?.toString(),
+        entity: "GuaranteeClaim",
+        targetId: claim._id.toString(),
+        targetName: (claim.student as { name?: string } | null)?.name || claim.student?.toString(),
+        metadata: { bookingId: claim.booking.toString(), decision: status, adminNote, remedyType, remedyAmount: monetary ? remedyAmount : undefined, recovery: recoveryNote, tutorRecovery: claim.tutorRecovery?.toString() },
+      }, session);
+    });
+  } catch (error) {
+    if (error instanceof RecoveryError) { res.status(error.statusCode).json({ success: false, code: error.code, message: error.message }); return; }
+    if ((error as { statusCode?: number }).statusCode === 409) { res.status(409).json({ success: false, message: "Claim already decided — cannot transition again." }); return; }
+    throw error;
+  } finally { await session.endSession(); }
+  if (createdRecovery) await notifyTutorRecoveryCreated(createdRecovery);
 
   // Email student about the decision
   const student = claim.student as unknown as { name: string; email: string };

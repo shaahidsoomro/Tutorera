@@ -11,8 +11,8 @@ import { escapeHtml } from "../utils/escapeHtml";
 import { renderTransactionalEmail } from "../utils/emailBrand";
 import logger from "../config/logger";
 import TutorRecovery from "../models/TutorRecovery.model";
-import { RecoveryError, cancelUnsettledRecovery, createTutorRecovery } from "../services/tutorRecovery.service";
-import { refundedSoFar } from "../services/billingDispute.service";
+import { RecoveryError, cancelUnsettledRecovery, createTutorRecovery, notifyTutorRecoveryCreated } from "../services/tutorRecovery.service";
+import { refundedSoFar, linkRefundRecoveryToDispute } from "../services/billingDispute.service";
 
 const REASON_LABELS: Record<string, string> = {
   tutor_cancelled: "Tutor Cancelled",
@@ -306,7 +306,7 @@ export const recordExternalRefundTransfer = async (req: AuthRequest, res: Respon
     res.status(409).json({ success: false, code: "PAYOUT_REVERSAL_REQUIRED", message: "Resolve existing tutor settlement before refund reconciliation, or resubmit with acknowledgeRecovery: true to refund the student and recover the amount from the tutor's next payout." }); return;
   }
   const session = await mongoose.startSession();
-  const outcome: { recorded: IRefundRequest | null; recoveryId?: string } = { recorded: null };
+  const outcome: { recorded: IRefundRequest | null; recoveryId?: string; recoveryCreated?: Awaited<ReturnType<typeof createTutorRecovery>>["recovery"] } = { recorded: null };
   try {
     await session.withTransaction(async () => {
       // Payout already settled/in flight and the admin acknowledged recovery: the booking keeps its payout
@@ -330,13 +330,16 @@ export const recordExternalRefundTransfer = async (req: AuthRequest, res: Respon
       );
       if (!recorded) throw Object.assign(new Error("Refund was already claimed or changed."), { statusCode: 409 });
       if (payoutSettled) {
-        const { recovery } = await createTutorRecovery({
+        const { recovery, created } = await createTutorRecovery({
           bookingId: held._id, source: "refund_request", sourceId: refund._id, createdBy: req.user!._id,
           // Owner policy: the tutor repays the FULL amount refunded to the student (platform commission included).
           amountOwed: refund.amount,
           note: "Refund approved after the tutor payout was processing/paid (admin acknowledged recovery)", session,
         });
         outcome.recoveryId = recovery._id.toString();
+        outcome.recoveryCreated = created ? recovery : undefined;
+        // Billing-dispute refund: attach THIS receivable to the case and close its payout_recovery task (no second receivable).
+        await linkRefundRecoveryToDispute(refund, recovery._id, { _id: req.user!._id, name: req.user?.name }, session);
       }
       await logAudit({ action: "external_refund_evidence_recorded", actor: req.user?.name || "Finance", actorId: req.user?._id?.toString(),
         entity: "RefundRequest", targetId: refund._id.toString(), metadata: { settlementReference: settlementReference.trim(), evidenceReference: evidenceReference.trim(), ...(payoutSettled ? { acknowledgeRecovery: true, tutorRecovery: outcome.recoveryId } : {}) } }, session);
@@ -347,6 +350,7 @@ export const recordExternalRefundTransfer = async (req: AuthRequest, res: Respon
     if ((error as { statusCode?: number }).statusCode === 409) { res.status(409).json({ success: false, code: "REFUND_STATE_CHANGED", message: (error as Error).message }); return; }
     throw error;
   } finally { await session.endSession(); }
+  if (outcome.recoveryCreated) await notifyTutorRecoveryCreated(outcome.recoveryCreated);
   if (outcome.recoveryId) {
     res.json({ success: true, message: "External refund evidence recorded. The tutor was already paid, so a recovery receivable was created and will be netted against the tutor's next payout. A separate finance reviewer must reconcile the provider or bank statement.", refundRequest: outcome.recorded, tutorRecoveryId: outcome.recoveryId }); return;
   }
