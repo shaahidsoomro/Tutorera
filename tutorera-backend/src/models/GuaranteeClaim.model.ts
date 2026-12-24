@@ -14,6 +14,10 @@ export interface IClaimAttachment {
   mimeType: string;
   sizeBytes: number;
   uploadedAt: Date;
+  // Set by scripts/migrateLegacyClaimEvidence.ts when a legacy public asset was
+  // copied to private storage. Internal bookkeeping: never serialised to clients.
+  migratedFromKey?: string;
+  migratedAt?: Date;
 }
 
 export interface IGuaranteeClaim extends Document {
@@ -43,6 +47,8 @@ const attachmentSchema = new Schema<IClaimAttachment>(
     mimeType: { type: String, required: true },
     sizeBytes: { type: Number, required: true, min: 1 },
     uploadedAt: { type: Date, default: Date.now },
+    migratedFromKey: { type: String },
+    migratedAt: { type: Date },
   },
   { _id: false }
 );
