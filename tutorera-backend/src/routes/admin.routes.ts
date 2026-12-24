@@ -101,6 +101,7 @@ import {
   planAgentExecution,
   executeAgentQuery,
   getAgentSummary,
+  getSupervisorHistory,
 } from "../controllers/supervisorAgent.controller";
 import { agentRequestMiddleware, adminAgentLimiter } from "../middlewares/agentRequest.middleware";
 import { uploadApplicationDocumentOnBehalf } from "../controllers/tracking.controller";
@@ -178,6 +179,7 @@ router.get("/agents", adminAgentLimiter, requirePermission("agent.manage"), list
 router.post("/agents/supervisor/plan", adminAgentLimiter, agentRequestMiddleware, requirePermission("agent.manage"), planAgentExecution);
 router.post("/agents/supervisor/execute", adminAgentLimiter, agentRequestMiddleware, requirePermission("agent.manage"), executeAgentQuery);
 router.get("/agents/:agentId/summary", adminAgentLimiter, requirePermission("agent.manage"), getAgentSummary);
+router.get("/agents/supervisor/history", adminAgentLimiter, requirePermission("agent.manage"), getSupervisorHistory);
 
 // System Health & RBAC Roles
 router.get("/system/health", requirePermission("system.monitor"), getSystemHealth);

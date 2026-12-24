@@ -100,3 +100,11 @@ export const getAgentSummary = async (req: AuthRequest, res: Response): Promise<
     correlationId: result.correlationId,
   });
 };
+
+export const getSupervisorHistory = async (req: AuthRequest, res: Response): Promise<void> => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+  const requestedBy = req.user?._id?.toString();
+  const history = await SupervisorExecution.find({ requestedBy }).sort({ createdAt: -1 }).limit(limit)
+    .select("correlationId intent status selectedAgents agentStatuses durationMs warnings createdAt").lean();
+  res.status(200).json({ success: true, history });
+};
