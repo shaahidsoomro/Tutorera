@@ -95,6 +95,7 @@ import academicFrameworkAdminRoutes from "./admin/academicFramework.routes";
 import verificationAdminRoutes from "./admin/verification.routes";
 import tutorReverificationAdminRoutes from "./admin/tutorReverification.routes";
 import payoutAdminRoutes from "./admin/payout.routes";
+import tutorRecoveryAdminRoutes from "./admin/tutorRecovery.routes";
 import subjectAdminRoutes from "./admin/subject.routes";
 import disciplineSubjectMapAdminRoutes from "./admin/disciplineSubjectMap.routes";
 import {
@@ -170,6 +171,7 @@ router.use("/promo-codes", promoCodeAdminRoutes);
 router.use("/email-templates", emailTemplateAdminRoutes);
 router.use("/academic-framework", academicFrameworkAdminRoutes);
 router.use("/tutor-payouts", payoutAdminRoutes);
+router.use("/finance/tutor-recoveries", tutorRecoveryAdminRoutes);
 router.use("/verification", verificationAdminRoutes);
 router.use("/tutor-reverification", tutorReverificationAdminRoutes);
 router.use("/subjects", subjectAdminRoutes);

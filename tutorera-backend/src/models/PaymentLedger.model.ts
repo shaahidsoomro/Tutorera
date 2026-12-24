@@ -9,7 +9,8 @@ export interface IPaymentLedger extends Document {
   provider: string;
   providerEventId?: string;
   providerTransactionId: string;
-  eventType: "checkout.created" | "payment.succeeded" | "payment.failed" | "payment.refunded" | "payout.requested" | "payout.completed" | "manual.adjustment";
+  eventType: "checkout.created" | "payment.succeeded" | "payment.failed" | "payment.refunded" | "payout.requested" | "payout.completed" | "manual.adjustment"
+    | "payout.recovery_offset" | "payout.recovery_offset_reversed" | "platform.absorbed_loss";
   status: "pending" | "succeeded" | "failed" | "refunded" | "processing";
   grossAmount: number;
   currency: string;
@@ -40,7 +41,7 @@ const paymentLedgerSchema = new Schema<IPaymentLedger>(
     provider: { type: String, required: true, trim: true, default: "rapidpay", index: true },
     providerEventId: { type: String, trim: true, index: true },
     providerTransactionId: { type: String, required: true, trim: true, index: true },
-    eventType: { type: String, enum: ["checkout.created", "payment.succeeded", "payment.failed", "payment.refunded", "payout.requested", "payout.completed", "manual.adjustment"], required: true },
+    eventType: { type: String, enum: ["checkout.created", "payment.succeeded", "payment.failed", "payment.refunded", "payout.requested", "payout.completed", "manual.adjustment", "payout.recovery_offset", "payout.recovery_offset_reversed", "platform.absorbed_loss"], required: true },
     status: { type: String, enum: ["pending", "succeeded", "failed", "refunded", "processing"], required: true },
     grossAmount: { type: Number, required: true, min: 0 },
     // Historical rows retain their stored currency. New ledgers are created

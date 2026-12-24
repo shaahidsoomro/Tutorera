@@ -56,6 +56,7 @@ import {
   type EvidenceComponent,
 } from "../services/tutorEvidence.service";
 import { safeMarkReverificationVerified } from "../services/tutorReverification.service";
+import { activatePendingRecoveries } from "../services/tutorRecovery.service";
 
 const BULK_VERIFY_MAX_TUTORS = 500;
 
@@ -1086,6 +1087,7 @@ export const verifyExternalPayout = async (req: AuthRequest, res: Response): Pro
         { new: true, session }
       );
       if (!changed) throw Object.assign(new Error("Payout was already reconciled or changed."), { statusCode: 409 });
+      await activatePendingRecoveries([changed._id], session); // booking-level payout is final: refund receivables become recoverable
       const priorEvent = await PaymentLedger.exists({ provider: "external_transfer", providerEventId: `payout-${changed._id}` }).session(session);
       if (priorEvent) throw Object.assign(new Error("A payout ledger event already exists; reconcile it before retrying."), { statusCode: 409 });
       await PaymentLedger.findOneAndUpdate(

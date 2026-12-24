@@ -10,6 +10,8 @@ import sendEmail from "../utils/sendEmail";
 import { escapeHtml } from "../utils/escapeHtml";
 import { renderTransactionalEmail } from "../utils/emailBrand";
 import logger from "../config/logger";
+import TutorRecovery from "../models/TutorRecovery.model";
+import { RecoveryError, cancelUnsettledRecovery, createTutorRecovery } from "../services/tutorRecovery.service";
 import { refundedSoFar } from "../services/billingDispute.service";
 
 const REASON_LABELS: Record<string, string> = {
@@ -284,6 +286,8 @@ function validReference(value: unknown, min = 8): value is string {
 export const recordExternalRefundTransfer = async (req: AuthRequest, res: Response): Promise<void> => {
   if (!req.user?._id) { res.status(403).json({ success: false, code: "INITIATOR_ID_REQUIRED" }); return; }
   const { settlementReference, settlementMethod, evidenceReference } = req.body || {};
+  // Owner policy (refund, then recover from the tutor's next payout): the admin must say so explicitly.
+  const acknowledgeRecovery = req.body?.acknowledgeRecovery === true;
   if (!validReference(settlementReference) || !validReference(settlementMethod, 3) || !validReference(evidenceReference)) {
     res.status(400).json({ success: false, code: "REFUND_EVIDENCE_REQUIRED", message: "External transfer reference, method, and documentary evidence reference are required." }); return;
   }
@@ -297,18 +301,27 @@ export const recordExternalRefundTransfer = async (req: AuthRequest, res: Respon
   if (!booking || !(await settlementTarget(refund, booking))) {
     res.status(409).json({ success: false, code: "REFUND_AMOUNT_MISMATCH", message: "Only the exact original confirmed student payment, or a billing-dispute partial refund within the amount not yet refunded, can be reconciled via this workflow." }); return;
   }
-  if (["paid", "processing"].includes(booking.payoutStatus)) {
-    res.status(409).json({ success: false, code: "PAYOUT_REVERSAL_REQUIRED", message: "Resolve existing tutor settlement before refund reconciliation." }); return;
+  const payoutSettled = ["paid", "processing"].includes(booking.payoutStatus);
+  if (payoutSettled && !acknowledgeRecovery) {
+    res.status(409).json({ success: false, code: "PAYOUT_REVERSAL_REQUIRED", message: "Resolve existing tutor settlement before refund reconciliation, or resubmit with acknowledgeRecovery: true to refund the student and recover the amount from the tutor's next payout." }); return;
   }
   const session = await mongoose.startSession();
-  const outcome: { recorded: IRefundRequest | null } = { recorded: null };
+  const outcome: { recorded: IRefundRequest | null; recoveryId?: string } = { recorded: null };
   try {
     await session.withTransaction(async () => {
-      const held = await Booking.findOneAndUpdate(
-        { _id: booking._id, paymentStatus: booking.paymentStatus, studentTotal: booking.studentTotal, payoutStatus: { $nin: ["paid", "processing"] } },
-        { $set: { payoutStatus: "held", payoutNote: "Tutor payout held while external refund is reviewed" } },
-        { returnDocument: "after", session },
-      );
+      // Payout already settled/in flight and the admin acknowledged recovery: the booking keeps its payout
+      // state (the batch owns it) and a receivable against the tutor is created in this same transaction.
+      const held = payoutSettled
+        ? await Booking.findOneAndUpdate(
+          { _id: booking._id, paymentStatus: booking.paymentStatus, studentTotal: booking.studentTotal, payoutStatus: { $in: ["paid", "processing"] } },
+          { $set: { payoutNote: "Refund after payout acknowledged; amount to be recovered from the tutor's next payout" } },
+          { returnDocument: "after", session },
+        )
+        : await Booking.findOneAndUpdate(
+          { _id: booking._id, paymentStatus: booking.paymentStatus, studentTotal: booking.studentTotal, payoutStatus: { $nin: ["paid", "processing"] } },
+          { $set: { payoutStatus: "held", payoutNote: "Tutor payout held while external refund is reviewed" } },
+          { returnDocument: "after", session },
+        );
       if (!held) throw Object.assign(new Error("Booking payment or payout changed; review before recording the refund."), { statusCode: 409 });
       const recorded = await RefundRequest.findOneAndUpdate(
         { _id: refund._id, status: "approved", amount: refund.amount, settlementReference: { $exists: false } },
@@ -316,14 +329,27 @@ export const recordExternalRefundTransfer = async (req: AuthRequest, res: Respon
           settlementEvidenceReference: evidenceReference.trim(), settlementInitiatedBy: req.user!._id } }, { returnDocument: "after", session },
       );
       if (!recorded) throw Object.assign(new Error("Refund was already claimed or changed."), { statusCode: 409 });
+      if (payoutSettled) {
+        const { recovery } = await createTutorRecovery({
+          bookingId: held._id, source: "refund_request", sourceId: refund._id, createdBy: req.user!._id,
+          // Owner policy: the tutor repays the FULL amount refunded to the student (platform commission included).
+          amountOwed: refund.amount,
+          note: "Refund approved after the tutor payout was processing/paid (admin acknowledged recovery)", session,
+        });
+        outcome.recoveryId = recovery._id.toString();
+      }
       await logAudit({ action: "external_refund_evidence_recorded", actor: req.user?.name || "Finance", actorId: req.user?._id?.toString(),
-        entity: "RefundRequest", targetId: refund._id.toString(), metadata: { settlementReference: settlementReference.trim(), evidenceReference: evidenceReference.trim() } }, session);
+        entity: "RefundRequest", targetId: refund._id.toString(), metadata: { settlementReference: settlementReference.trim(), evidenceReference: evidenceReference.trim(), ...(payoutSettled ? { acknowledgeRecovery: true, tutorRecovery: outcome.recoveryId } : {}) } }, session);
       outcome.recorded = recorded;
     });
   } catch (error) {
+    if (error instanceof RecoveryError) { res.status(error.statusCode).json({ success: false, code: error.code, message: error.message }); return; }
     if ((error as { statusCode?: number }).statusCode === 409) { res.status(409).json({ success: false, code: "REFUND_STATE_CHANGED", message: (error as Error).message }); return; }
     throw error;
   } finally { await session.endSession(); }
+  if (outcome.recoveryId) {
+    res.json({ success: true, message: "External refund evidence recorded. The tutor was already paid, so a recovery receivable was created and will be netted against the tutor's next payout. A separate finance reviewer must reconcile the provider or bank statement.", refundRequest: outcome.recorded, tutorRecoveryId: outcome.recoveryId }); return;
+  }
   res.json({ success: true, message: "External refund evidence recorded and tutor payout held. A separate finance reviewer must reconcile the provider or bank statement.", refundRequest: outcome.recorded });
 };
 
@@ -388,14 +414,26 @@ export const verifyExternalRefundTransfer = async (req: AuthRequest, res: Respon
       if (!refund) throw Object.assign(new Error("Refund was already reconciled."), { statusCode: 409 });
       const booking = await Booking.findById(refund.booking).session(session);
       const target = booking ? await settlementTarget(refund, booking, session) : null;
-      if (!booking || !target || ["paid", "processing"].includes(booking.payoutStatus)) {
+      if (!booking || !target) {
+        throw Object.assign(new Error("Original payment, amount or tutor settlement no longer matches."), { statusCode: 409 });
+      }
+      // A settled/in-flight payout may only be refunded against a live recovery receivable for this refund.
+      const payoutSettled = ["paid", "processing"].includes(booking.payoutStatus);
+      const liveRecovery = await TutorRecovery.exists({ source: "refund_request", sourceId: refund._id, status: { $ne: "cancelled" } }).session(session);
+      if (payoutSettled && !liveRecovery) {
         throw Object.assign(new Error("Original payment, amount or tutor settlement no longer matches."), { statusCode: 409 });
       }
       const partialRefund = !!refund.sourceKey && !(booking.paymentStatus === "confirmed" && Math.abs(refund.amount - booking.studentTotal) <= 0.01);
       booking.paymentStatus = target;
       booking.paymentNote = target === "refunded" ? "Full refund independently reconciled against external settlement evidence" : "Partial refund independently reconciled against external settlement evidence";
-      booking.payoutStatus = "held";
-      booking.payoutNote = partialRefund ? "Tutor payout held after partial student refund; finance must settle the adjusted payout" : "Tutor payout held after full student refund";
+      if (!payoutSettled) {
+        // The tutor was never paid (e.g. the batch failed after the receivable was raised): no recovery applies.
+        if (liveRecovery) await cancelUnsettledRecovery("refund_request", refund._id, session, "Tutor payout never settled; nothing to recover");
+        booking.payoutStatus = "held";
+        booking.payoutNote = partialRefund ? "Tutor payout held after partial student refund; finance must settle the adjusted payout" : "Tutor payout held after full student refund";
+      } else {
+        booking.payoutNote = "Student refund reconciled; amount recoverable from the tutor's next payout";
+      }
       await booking.save({ session });
       refund.status = "processed"; refund.processedAt = new Date();
       refund.settlementVerifiedBy = req.user?._id;
