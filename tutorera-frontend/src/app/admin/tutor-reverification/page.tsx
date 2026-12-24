@@ -17,6 +17,8 @@ import {
 /** The admin must type this to start a real campaign run. */
 const CONFIRM_PHRASE = "START RE-VERIFICATION";
 const PAGE_SIZE = 25;
+
+const httpStatus = (err: unknown): number | undefined => (err as { response?: { status?: number } })?.response?.status;
 const STATUS_TONE: Record<ReverificationStatus, keyof typeof STATUS_COLORS> = {
   none: "neutral", required: "warning", submitted: "info", verified: "success", overdue: "danger",
 };
@@ -46,6 +48,9 @@ export default function TutorReverificationPage() {
   const [pages, setPages] = useState(1);
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Set when the API refuses the campaign endpoint (e.g. a role without tutor.verify).
+  const [launcherDenied, setLauncherDenied] = useState(false);
 
   // Campaign launcher
   const [onlyHomeTuition, setOnlyHomeTuition] = useState(false);
@@ -59,6 +64,7 @@ export default function TutorReverificationPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [s, q] = await Promise.all([
         api.get("/admin/tutor-reverification/summary"),
@@ -69,7 +75,13 @@ export default function TutorReverificationPage() {
       setTotal(q.data.total ?? 0);
       setPages(q.data.pages ?? 1);
     } catch (err) {
-      showError(err, "Failed to load re-verification data.");
+      const status = httpStatus(err);
+      if (status === 403 || status === 400) {
+        setLoadError((err as { response?: { data?: { message?: string } } })?.response?.data?.message
+          ?? "You do not have access to this data for the selected country.");
+      } else {
+        showError(err, "Failed to load re-verification data.");
+      }
     } finally {
       setLoading(false);
     }
@@ -95,7 +107,8 @@ export default function TutorReverificationPage() {
       setPreview(res.data.result);
       setConfirmText("");
     } catch (err) {
-      showError(err, "Dry run failed.");
+      if (httpStatus(err) === 403) setLauncherDenied(true);
+      else showError(err, "Dry run failed.");
     } finally {
       setPreviewing(false);
     }
@@ -111,7 +124,8 @@ export default function TutorReverificationPage() {
       resetPreview();
       await load();
     } catch (err) {
-      showError(err, "Campaign failed.");
+      if (httpStatus(err) === 403) { setLauncherDenied(true); resetPreview(); }
+      else showError(err, "Campaign failed.");
     } finally {
       setRunning(false);
     }
@@ -127,6 +141,10 @@ export default function TutorReverificationPage() {
       <p style={{ color: UI_COLORS.gray500, margin: "0 0 1.25rem", fontSize: "0.9rem" }}>
         Tutors verified without documents on file are asked to submit them. Starting a campaign only notifies tutors; it does not change anyone&apos;s listing or bookings.
       </p>
+
+      {loadError && (
+        <p role="alert" style={{ color: STATUS_COLORS.danger.color, background: STATUS_COLORS.danger.bg, border: `1px solid ${STATUS_COLORS.danger.border}`, borderRadius: 8, padding: "0.7rem 0.9rem", fontSize: "0.9rem" }}>{loadError}</p>
+      )}
 
       {/* Summary */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0.75rem", marginBottom: "1.25rem" }}>
@@ -152,7 +170,13 @@ export default function TutorReverificationPage() {
         <h2 style={{ fontSize: "1.05rem", margin: "0 0 0.25rem", color: TEXT_COLORS.primary }}>Start a campaign</h2>
         <p style={{ color: UI_COLORS.gray500, fontSize: "0.85rem", margin: "0 0 0.9rem" }}>
           Step 1 is always a dry run: nothing is written or sent until you review the counts and confirm.
+          Country-scoped administrators only reach tutors in their own country.
         </p>
+        {launcherDenied && (
+          <p role="alert" style={{ color: STATUS_COLORS.danger.color, background: STATUS_COLORS.danger.bg, border: `1px solid ${STATUS_COLORS.danger.border}`, borderRadius: 8, padding: "0.6rem 0.8rem", fontSize: "0.85rem", margin: "0 0 0.9rem" }}>
+            Your role can view this data but is not permitted to start a re-verification campaign. Ask a platform administrator with verification access.
+          </p>
+        )}
         <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "flex-end", marginBottom: "0.9rem" }}>
           <label style={{ fontSize: "0.8rem", color: UI_COLORS.gray600 }}>
             Max tutors this run<br />
@@ -169,7 +193,7 @@ export default function TutorReverificationPage() {
             <input type="checkbox" checked={onlyHomeTuition} onChange={(e) => { setOnlyHomeTuition(e.target.checked); resetPreview(); }} />
             Home tuition tutors only
           </label>
-          <DashButton variant="secondary" onClick={runPreview} disabled={previewing || invalidOptions}>
+          <DashButton variant="secondary" onClick={runPreview} disabled={previewing || invalidOptions || launcherDenied}>
             {previewing ? "Checking…" : "Preview (dry run)"}
           </DashButton>
         </div>
