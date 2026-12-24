@@ -14,6 +14,9 @@ export const BILLING_DISPUTE_RESPONSE_WORKING_DAYS = intFromEnv("BILLING_DISPUTE
 /** Working-day target for the platform to resolve a case (slaDueAt). */
 export const BILLING_DISPUTE_SLA_WORKING_DAYS = intFromEnv("BILLING_DISPUTE_SLA_WORKING_DAYS", 5);
 
+/** Days after a resolution during which each party may file its one appeal; afterwards only an admin may reopen. */
+export const BILLING_DISPUTE_APPEAL_WINDOW_DAYS = intFromEnv("BILLING_DISPUTE_APPEAL_WINDOW_DAYS", 7);
+
 /** Payment states from which a billing dispute may be opened. */
 export const DISPUTABLE_PAYMENT_STATES = ["confirmed", "partially_refunded", "chargeback"] as const;
 

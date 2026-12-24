@@ -21,6 +21,8 @@ export interface IRefundRequest extends Document {
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
   processedAt?: Date;
+  /** Set for refunds decided by a billing dispute: "billing_dispute:<caseId>:<outcome>". Unique => at most one refund per case+outcome. */
+  sourceKey?: string;
   settlementReference?: string;
   settlementMethod?: string;
   settlementEvidenceReference?: string;
@@ -49,6 +51,7 @@ const refundRequestSchema = new Schema<IRefundRequest>(
     approvedBy: { type: Schema.Types.ObjectId, ref: "User" },
     approvedAt: { type: Date },
     processedAt: { type: Date },
+    sourceKey: { type: String, trim: true },
     settlementReference: { type: String, trim: true },
     settlementMethod: { type: String, trim: true },
     settlementEvidenceReference: { type: String, trim: true },
@@ -63,5 +66,6 @@ refundRequestSchema.index({ student: 1, createdAt: -1 });
 refundRequestSchema.index({ parent: 1, createdAt: -1 });
 refundRequestSchema.index({ status: 1, createdAt: -1 });
 refundRequestSchema.index({ booking: 1 }, { unique: true });
+refundRequestSchema.index({ sourceKey: 1 }, { unique: true, partialFilterExpression: { sourceKey: { $type: "string" } } });
 
 export default mongoose.model<IRefundRequest>("RefundRequest", refundRequestSchema);

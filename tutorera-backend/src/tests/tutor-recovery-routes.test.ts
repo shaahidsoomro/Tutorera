@@ -111,6 +111,18 @@ describe("refund after payout (PAYOUT_REVERSAL_REQUIRED + acknowledgeRecovery)",
     expect(await TutorRecovery.findOne().lean()).toMatchObject({ status: "cancelled" });
   });
 
+  it("recovers only the tutor's pro-rata share of a partial (billing-dispute) refund", async () => {
+    const { student, tutor, a, b, bk } = await setup();
+    await RefundRequest.deleteMany({ booking: bk._id });
+    const partial = await RefundRequest.create({ student: student.user._id, tutor: tutor.user._id, booking: bk._id, amount: 600, reason: "quality_issue", details: "Partial", status: "approved", sourceKey: `dispute:${bk._id}:partial`, approvedBy: new mongoose.Types.ObjectId() });
+    const url = `/api/v1/admin/refund-requests/${partial._id}`;
+    expect((await a.agent.post(`${url}/external-transfer`).send(evidence).expect(409)).body.code).toBe("PAYOUT_REVERSAL_REQUIRED");
+    await a.agent.post(`${url}/external-transfer`).send({ ...evidence, acknowledgeRecovery: true }).expect(200);
+    expect(await TutorRecovery.findOne().lean()).toMatchObject({ amountOwed: 462, status: "open" });
+    await b.agent.post(`${url}/external-verify`).send(verification).expect(200);
+    expect(await Booking.findById(bk._id)).toMatchObject({ paymentStatus: "partially_refunded", payoutStatus: "paid" });
+  });
+
   it("does not change the existing path when the payout is not settled (hold, no receivable)", async () => {
     const { a, bk, url } = await setup();
     await Booking.updateOne({ _id: bk._id }, { $set: { payoutStatus: "pending" } });

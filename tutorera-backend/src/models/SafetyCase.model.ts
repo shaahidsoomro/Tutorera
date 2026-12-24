@@ -34,7 +34,7 @@ export interface IBillingDisputeAppeal {
 }
 
 export interface IBillingDisputeFinanceTask {
-  type: "manual_refund" | "adjust_payout" | "payout_recovery" | "reverse_refund_request" | "payment_verification";
+  type: "manual_refund" | "refund_settlement" | "adjust_payout" | "payout_recovery" | "reverse_refund_request" | "payment_verification";
   status: "open" | "done";
   note: string;
   createdAt: Date;
@@ -231,7 +231,7 @@ const safetyCaseSchema = new Schema<ISafetyCase>(
     },
     financeTasks: {
       type: [new Schema({
-        type: { type: String, enum: ["manual_refund", "adjust_payout", "payout_recovery", "reverse_refund_request", "payment_verification"], required: true },
+        type: { type: String, enum: ["manual_refund", "refund_settlement", "adjust_payout", "payout_recovery", "reverse_refund_request", "payment_verification"], required: true },
         status: { type: String, enum: ["open", "done"], default: "open" },
         note: { type: String, required: true },
         createdAt: { type: Date, default: Date.now },
