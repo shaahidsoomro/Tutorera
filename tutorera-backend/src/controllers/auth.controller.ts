@@ -29,6 +29,7 @@ import {
 } from "../services/tracking.service";
 import { trackingWelcomeEmail } from "../utils/trackingEmails";
 import { resolveMarket } from "../services/market.service";
+import { liftExpiredSuspension } from "../utils/suspensionExpiry";
 import { ageOnDate, issueGuardianConsent } from "../services/guardianConsent.service";
 import { newGoogleStudentSchema } from "../validators/auth.validator";
 
@@ -232,6 +233,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
+  await liftExpiredSuspension(user);
   if (!user.isActive) {
     res.status(403).json({ success: false, message: "Your account has been deactivated" });
     return;
@@ -397,6 +399,7 @@ export const googleAuth = async (req: Request, res: Response): Promise<void> => 
     }
   }
 
+  await liftExpiredSuspension(user);
   if (!user.isActive) {
     res.status(403).json({ success: false, message: "Your account has been deactivated" });
     return;
@@ -672,6 +675,11 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
   res.status(200).json({ success: true, message: "Password changed successfully", token });
 };
 
+// Per-account ceiling on wrong reset codes, and how long the account is then
+// locked out of the reset flow. Stored on the User document (not in memory).
+const RESET_OTP_MAX_ATTEMPTS = 5;
+const RESET_OTP_LOCK_MS = 15 * 60 * 1000;
+
 // @desc    Request password reset OTP
 // @route   POST /api/auth/forgot-password
 export const forgotPassword = async (req: Request, res: Response): Promise<void> => {
@@ -696,12 +704,21 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
     return;
   }
 
+  // A locked account (too many wrong codes) gets no fresh code until the lock
+  // window passes; same generic response so the lock is not observable.
+  if (user.resetPasswordLockedUntil && user.resetPasswordLockedUntil.getTime() > Date.now()) {
+    res.status(200).json(genericResponse);
+    return;
+  }
+
   // Generate 6-digit OTP
   const otp = crypto.randomInt(100000, 999999).toString();
   const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
 
   user.resetPasswordToken = hashedOtp;
   user.resetPasswordExpire = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+  user.resetPasswordAttempts = 0;
+  user.resetPasswordLockedUntil = undefined;
   await user.save();
 
   // Send directly via Resend — bypass the outbox queue for this time-critical
@@ -736,10 +753,27 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
 export const resetPassword = async (req: Request, res: Response): Promise<void> => {
   const { email, otp, newPassword } = req.body;
 
-  const user = await User.findOne({ email }).select("+password +resetPasswordToken +resetPasswordExpire");
+  // Claim an attempt atomically BEFORE comparing the code, so concurrent
+  // guesses cannot all slip under the per-account ceiling (audit A9).
+  const now = new Date();
+  const user = await User.findOneAndUpdate(
+    {
+      email,
+      resetPasswordToken: { $exists: true, $ne: null },
+      resetPasswordAttempts: { $lt: RESET_OTP_MAX_ATTEMPTS },
+      $or: [{ resetPasswordLockedUntil: { $exists: false } }, { resetPasswordLockedUntil: null }, { resetPasswordLockedUntil: { $lte: now } }],
+    },
+    { $inc: { resetPasswordAttempts: 1 } },
+    { new: true },
+  ).select("+password +resetPasswordToken +resetPasswordExpire");
 
   if (!user || !user.resetPasswordToken || !user.resetPasswordExpire) {
-    res.status(400).json({ success: false, message: "Invalid or expired code" });
+    const locked = await User.exists({ email, resetPasswordLockedUntil: { $gt: now } });
+    if (locked) {
+      res.status(429).json({ success: false, message: "Too many incorrect codes. Please try again later." });
+    } else {
+      res.status(400).json({ success: false, message: "Invalid or expired code" });
+    }
     return;
   }
 
@@ -750,6 +784,13 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
 
   const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
   if (hashedOtp !== user.resetPasswordToken) {
+    if ((user.resetPasswordAttempts ?? 0) >= RESET_OTP_MAX_ATTEMPTS) {
+      // Out of attempts: burn the code and lock the account for the window.
+      await User.updateOne(
+        { _id: user._id },
+        { $set: { resetPasswordLockedUntil: new Date(Date.now() + RESET_OTP_LOCK_MS), resetPasswordAttempts: 0 }, $unset: { resetPasswordToken: 1, resetPasswordExpire: 1 } },
+      );
+    }
     res.status(400).json({ success: false, message: "Invalid code" });
     return;
   }
@@ -757,6 +798,8 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
   user.password = newPassword;
   user.resetPasswordToken = undefined;
   user.resetPasswordExpire = undefined;
+  user.resetPasswordAttempts = 0;
+  user.resetPasswordLockedUntil = undefined;
   // Revoke all existing sessions/tokens issued before this password reset
   user.sessionInvalidBefore = new Date();
   await user.save();

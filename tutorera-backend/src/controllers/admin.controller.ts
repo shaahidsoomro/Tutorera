@@ -22,6 +22,7 @@ import Request from "../models/Request.model";
 import Review from "../models/Review.model";
 import { creditReferrerOnFirstBooking } from "../controllers/referral.controller";
 import { logAudit } from "../utils/logAudit";
+import { enforceAccountAction } from "./accountModeration.controller";
 import { isBookingInPayoutBatch } from "../services/payout.service";
 import AuditLog from "../models/AuditLog.model";
 import EmailLog from "../models/EmailLog.model";
@@ -520,24 +521,22 @@ export const getAllUsers = async (req: AuthRequest, res: Response): Promise<void
 // @route   PATCH /api/admin/users/:id/status
 // @access  Private (admin)
 export const toggleUserStatus = async (req: AuthRequest, res: Response): Promise<void> => {
-  const user = await User.findById(req.params.id);
+  // Account moderation goes through the enforcement ledger (A7): deactivating
+  // is a suspension and activating is a reinstatement, with moderationStatus,
+  // an AccountEnforcement row, session revocation and the shared permission /
+  // self-target / admin-target / country-scope checks. Bans, deletions and
+  // safety-case-linked actions stay on POST /users/:id/enforcement.
+  const user = await User.findById(req.params.id).select("isActive");
   if (!user) {
     res.status(404).json({ success: false, message: "User not found" });
     return;
   }
-  user.isActive = !user.isActive;
-  await user.save();
-
-  await logAudit({
-    action: user.isActive ? "user_activated" : "user_deactivated",
-    actor: req.user?.name || "Admin",
-    actorId: req.user?._id?.toString(),
-    entity: "User",
-    targetId: user._id.toString(),
-    targetName: user.name,
-  });
-
-  res.status(200).json({ success: true, message: `User ${user.isActive ? "activated" : "deactivated"}` });
+  const suspend = user.isActive;
+  const reason = typeof req.body?.reason === "string" && req.body.reason.trim()
+    ? req.body.reason.trim()
+    : suspend ? "Deactivated by administrator" : "Reactivated by administrator";
+  req.body = { action: suspend ? "suspend" : "reinstate", reason, suspendedUntil: req.body?.suspendedUntil };
+  await enforceAccountAction(req, res);
 };
 
 // @desc    Get all bookings
