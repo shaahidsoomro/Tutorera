@@ -6,7 +6,8 @@ import Booking from "../models/Booking.model";
 import Review from "../models/Review.model";
 import { readFileSync, unlinkSync } from "fs";
 import { verifyFileSignature } from "../middlewares/upload.middleware";
-import { uploadToCloudinary } from "../utils/uploadToCloudinary";
+import { uploadToCloudinary, getSignedDeliveryUrl } from "../utils/uploadToCloudinary";
+import { hasPermission } from "../config/rbac";
 import User from "../models/User.model";
 import sendEmail from "../utils/sendEmail";
 import { renderTransactionalEmail } from "../utils/emailBrand";
@@ -32,6 +33,24 @@ export const isClaimEvidenceComplete = (claim: {
   if (!claim.evidence) return (claim.details?.trim().length ?? 0) >= MIN_EVIDENCE_DETAILS_LENGTH;
   return (claim.evidence.statement?.trim().length ?? 0) >= MIN_EVIDENCE_DETAILS_LENGTH
     && (claim.evidence.attachments?.length ?? 0) >= 1;
+};
+
+// Seconds a signed evidence URL stays valid.
+export const EVIDENCE_URL_TTL_SECONDS = 600;
+
+// Evidence files are private. Claim responses never carry a permanent URL for
+// them: each attachment is returned as metadata only (key, fileName, ...) and
+// the file is fetched through GET /guarantee/claims/:id/evidence/:key/url.
+// Legacy attachments (uploaded before private storage; `private` not set) already
+// have a public url: they are returned unchanged but flagged `legacy: true`.
+const sanitizeAttachment = (a: any) => {
+  const { url, private: isPrivate, ...rest } = a;
+  return isPrivate ? { ...rest, private: true, legacy: false } : { ...rest, url, legacy: true };
+};
+export const serializeClaim = (claim: any): any => {
+  const o = typeof claim?.toObject === "function" ? claim.toObject() : claim;
+  if (o?.evidence?.attachments) o.evidence = { ...o.evidence, attachments: o.evidence.attachments.map(sanitizeAttachment) };
+  return o;
 };
 
 // The claimant is the booking's student or the parent linked to the booking
@@ -165,7 +184,7 @@ export const submitClaim = async (req: AuthRequest, res: Response): Promise<void
   res.status(201).json({
     success: true,
     message: "Your guarantee claim has been submitted. We'll review it within 24–48 hours.",
-    claim,
+    claim: serializeClaim(claim),
   });
 };
 
@@ -211,9 +230,12 @@ export const addClaimEvidence = async (req: AuthRequest, res: Response): Promise
         res.status(400).json({ success: false, message: `File content does not match an allowed type (detected: ${detectedType || "unknown"}).` });
         return;
       }
-      const uploaded = await uploadToCloudinary(buffer, "tutorera/guarantee-evidence", "auto");
+      const uploaded = await uploadToCloudinary(buffer, "tutorera/guarantee-evidence", "auto", true);
+      // Private ("authenticated") asset: deliberately do NOT keep uploaded.secure_url.
       attachments.push({
-        url: uploaded.secure_url,
+        private: true,
+        resourceType: (uploaded.resource_type as "image" | "raw" | "video") || "image",
+        format: uploaded.format,
         key: uploaded.public_id,
         fileName: file.originalname.replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 200),
         mimeType: detectedType as string,
@@ -247,7 +269,61 @@ export const addClaimEvidence = async (req: AuthRequest, res: Response): Promise
     targetId: claim._id.toString(),
     metadata: { bookingId: claim.booking.toString(), attachments: attachments.map((a) => ({ key: a.key, fileName: a.fileName, mimeType: a.mimeType, sizeBytes: a.sizeBytes })), statementAdded: Boolean(statementAddendum) },
   });
-  res.status(200).json({ success: true, claim: updated });
+  res.status(200).json({ success: true, claim: serializeClaim(updated) });
+};
+
+// @desc    Short-lived signed URL for one evidence attachment
+// @route   GET /api/guarantee/claims/:id/evidence/:attachmentKey/url   (attachmentKey is URL-encoded)
+// @access  Private (claim owner: booking student/parent, or admin with claims.read / claims.manage)
+export const getClaimEvidenceUrl = async (req: AuthRequest, res: Response): Promise<void> => {
+  const notFound = () => res.status(404).json({ success: false, message: "Evidence not found." });
+  const claimId = String(req.params.id);
+  if (!Types.ObjectId.isValid(claimId)) return void notFound();
+  const claim = await GuaranteeClaim.findById(claimId);
+  if (!claim) return void notFound();
+
+  const user = req.user;
+  const isAdminViewer = user?.role === "admin"
+    && (hasPermission(user.adminRole, user.adminPermissions, "claims.read")
+      || hasPermission(user.adminRole, user.adminPermissions, "claims.manage"));
+  let allowed = isAdminViewer;
+  if (!allowed && user) {
+    const owned = await Booking.exists({ _id: claim.booking, ...claimantFilter(user._id) });
+    allowed = Boolean(owned);
+  }
+  if (!allowed) return void notFound();
+
+  const key = String(req.params.attachmentKey);
+  const attachment = claim.evidence?.attachments?.find((a) => a.key === key);
+  if (!attachment) return void notFound();
+
+  const legacy = !attachment.private;
+  if (isAdminViewer) {
+    // Audit admin views. Only metadata is logged: never the signed URL.
+    await logAudit({
+      action: "guarantee_claim_evidence_viewed",
+      actor: user?.name || "Admin",
+      actorId: user?._id?.toString(),
+      entity: "GuaranteeClaim",
+      targetId: claim._id.toString(),
+      metadata: { key: attachment.key, fileName: attachment.fileName, legacy },
+    });
+  }
+
+  res.setHeader("Cache-Control", "no-store");
+  if (legacy) {
+    res.status(200).json({ success: true, legacy: true, url: attachment.url, fileName: attachment.fileName, mimeType: attachment.mimeType });
+    return;
+  }
+  const url = getSignedDeliveryUrl(attachment.key, attachment.resourceType || "image", attachment.format || "", EVIDENCE_URL_TTL_SECONDS);
+  res.status(200).json({
+    success: true,
+    legacy: false,
+    url,
+    expiresAt: new Date(Date.now() + EVIDENCE_URL_TTL_SECONDS * 1000).toISOString(),
+    fileName: attachment.fileName,
+    mimeType: attachment.mimeType,
+  });
 };
 
 export const getMyClaims = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -256,7 +332,7 @@ export const getMyClaims = async (req: AuthRequest, res: Response): Promise<void
     .populate("tutor", "name")
     .sort("-createdAt");
 
-  res.status(200).json({ success: true, total: claims.length, claims });
+  res.status(200).json({ success: true, total: claims.length, claims: claims.map(serializeClaim) });
 };
 
 // @desc    Get all guarantee claims (admin)
@@ -269,7 +345,7 @@ export const getClaims = async (req: AuthRequest, res: Response): Promise<void> 
     .populate("booking")
     .sort("-createdAt");
 
-  res.status(200).json({ success: true, count: claims.length, claims });
+  res.status(200).json({ success: true, count: claims.length, claims: claims.map(serializeClaim) });
 };
 
 export const getAllClaims = getClaims;
@@ -407,5 +483,5 @@ export const updateClaimStatus = async (req: AuthRequest, res: Response): Promis
     });
   }
 
-  res.status(200).json({ success: true, claim });
+  res.status(200).json({ success: true, claim: serializeClaim(claim) });
 };

@@ -64,3 +64,21 @@ export const getSignedViewUrl = (
     expires_at: timestamp,
   });
 };
+
+// Time-limited signed delivery URL for a private ("authenticated") asset.
+// Image/video public_ids carry no extension, so `format` (as returned by the
+// upload) must be passed; raw public_ids already include it (pass "").
+// Never log the returned URL.
+export const getSignedDeliveryUrl = (
+  publicId: string,
+  resourceType: "image" | "raw" | "video" = "image",
+  format: string = "",
+  expiresInSeconds: number = 600 // 10 minutes
+): string => {
+  const expiresAt = Math.floor(Date.now() / 1000) + expiresInSeconds;
+  return cloudinary.utils.private_download_url(publicId, resourceType === "raw" ? "" : format, {
+    resource_type: resourceType,
+    type: "authenticated",
+    expires_at: expiresAt,
+  });
+};
