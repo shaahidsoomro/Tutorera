@@ -322,7 +322,7 @@ export const getAllTutorRatings = async (req: AuthRequest, res: Response): Promi
     res.status(400).json({ success: false, message: "status must be pending, approved or rejected" });
     return;
   }
-  const filter = status === "approved" ? PUBLIC_FEEDBACK_FILTER : status ? { moderationStatus: status } : {};
+  const filter: Record<string, any> = status === "approved" ? { ...PUBLIC_FEEDBACK_FILTER } : status ? { moderationStatus: status } : {};
   const page = Math.max(1, parseInt(String(req.query.page ?? "1"), 10) || 1);
   const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit ?? "50"), 10) || 50));
 
