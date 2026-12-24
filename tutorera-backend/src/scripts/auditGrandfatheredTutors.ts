@@ -1,7 +1,6 @@
 import "dotenv/config";
 import mongoose from "mongoose";
-import TutorProfile from "../models/TutorProfile.model";
-import { evaluateMarketplaceAccess } from "../services/eligibility.service";
+import { findGrandfatheredProfiles } from "../services/grandfatheredTutors.service";
 
 /**
  * Enumerates the tutor profiles whose marketplace visibility currently rests on
@@ -20,23 +19,16 @@ async function run() {
   if (!uri) throw new Error("MONGO_URI is required.");
   await mongoose.connect(uri);
 
-  const candidates = await TutorProfile.find({
-    verificationStatus: "approved",
-    marketplaceEligible: true,
-  })
-    .select("user countryCode city tutorStatus cnicVerificationStatus degreeVerificationStatus demoVideoStatus subjectEligibility agreementAcceptedAt legacyAgreementStatus marketplaceEligibleAt")
-    .lean();
-
-  const grandfathered = candidates.filter((profile) => evaluateMarketplaceAccess(profile, { grandfathered: true }).grandfatherBypassActive);
-  const wouldLoseSubjectApproval = grandfathered.filter((profile) => !evaluateMarketplaceAccess(profile).subjectApproved);
-  const wouldLoseAgreement = grandfathered.filter((profile) => !evaluateMarketplaceAccess(profile).agreementSatisfied);
+  // Detection lives in services/grandfatheredTutors.service.ts so the tutor
+  // re-verification campaign uses exactly the same logic as this audit.
+  const { candidates, grandfathered, wouldLoseSubjectApproval, wouldLoseAgreement } = await findGrandfatheredProfiles();
 
   console.log(JSON.stringify({
     activeProfilesInspected: candidates.length,
     relyingOnGrandfatherBypass: grandfathered.length,
     alsoMissingApprovedSubject: wouldLoseSubjectApproval.length,
     alsoMissingAgreement: wouldLoseAgreement.length,
-    profiles: grandfathered.map((profile) => ({
+    profiles: grandfathered.map((profile: any) => ({
       tutorProfileId: String(profile._id),
       userId: String(profile.user),
       countryCode: profile.countryCode || null,
@@ -48,8 +40,8 @@ async function run() {
         demoVideo: profile.demoVideoStatus,
       },
       approvedSubjects: (profile.subjectEligibility || [])
-        .filter((entry) => entry.status === "approved")
-        .map((entry) => ({ subject: entry.subject, levels: entry.levels })),
+        .filter((entry: any) => entry.status === "approved")
+        .map((entry: any) => ({ subject: entry.subject, levels: entry.levels })),
       marketplaceEligibleSince: profile.marketplaceEligibleAt || null,
     })),
   }, null, 2));

@@ -50,6 +50,8 @@ import {
 import { getSignedViewUrl, uploadToCloudinary } from "../utils/uploadToCloudinary";
 import { verifyFileSignature } from "../middlewares/upload.middleware";
 import { syncReviewQueueComponent } from "../services/verification.service";
+import { gapReasonFor, hasComponentEvidence, isValidOverrideReason, OVERRIDE_REASON_MIN_LENGTH, type EvidenceComponent } from "../services/tutorEvidence.service";
+import { safeMarkReverificationSubmitted, safeMarkReverificationVerified } from "../services/tutorReverification.service";
 import { commitQualificationDecision, qualificationReviewToken, QualificationDecisionError } from "../services/qualificationDecision.service";
 import { autoApproveEligibleSubjects, commitSubjectDecision, subjectDecisionToken, SubjectDecisionError } from "../services/subjectDecision.service";
 import { commitSubjectEvidenceDecision, EvidenceDecisionError } from "../services/subjectEvidenceDecision.service";
@@ -72,6 +74,43 @@ async function recordDocumentDecision(input: { userId: string; profileId: string
     previousStatus: input.previousStatus, newStatus: input.status,
     rejectionReason: input.status === "rejected" ? (input.reason || "").trim() : undefined,
   });
+}
+
+/**
+ * Audit T1: an approval must be backed by a stored document. Without one the
+ * admin has to pass an explicit `overrideReason` (min 10 chars), which is
+ * written to the audit log. Returns true when the request was refused.
+ */
+async function blockApprovalWithoutEvidence(
+  req: AuthRequest,
+  res: Response,
+  data: { user: { name: string }; profile: { _id: { toString(): string } } },
+  component: EvidenceComponent,
+  status: string,
+  hasEvidence: boolean
+): Promise<boolean> {
+  if (status !== "approved" || hasEvidence) return false;
+  const overrideReason = req.body?.overrideReason;
+  if (!isValidOverrideReason(overrideReason)) {
+    res.status(422).json({
+      success: false,
+      message: `Cannot approve: no ${component} document is on file. Ask the tutor to upload it, or pass an overrideReason (at least ${OVERRIDE_REASON_MIN_LENGTH} characters) to approve without one.`,
+      missing: [gapReasonFor(component)],
+      requiresOverrideReason: true,
+    });
+    return true;
+  }
+  const actor = actorFromReq(req);
+  await logAudit({
+    action: "verification_override_without_document",
+    actor: actor.name,
+    actorId: actor.id,
+    entity: "TutorProfile",
+    targetId: data.profile._id.toString(),
+    targetName: data.user.name,
+    metadata: { component, overrideReason: overrideReason.trim() },
+  });
+  return false;
 }
 
 function maskIp(ip: string | undefined): string {
@@ -433,8 +472,10 @@ export const updateCnic = async (req: AuthRequest, res: Response): Promise<void>
     return;
   }
   const { user, profile } = data;
+  if (await blockApprovalWithoutEvidence(req, res, data, "cnic", status, hasComponentEvidence(profile, "cnic"))) return;
   const previousDocumentStatus = profile.cnicVerificationStatus;
   profile.cnicVerificationStatus = status;
+  if (status === "rejected") profile.adminApprovalExempt = false; // a rejection overrides a blanket exemption
   profile.cnicRejectionReason = status === "rejected" ? (reason || "") : "";
   profile.cnicReviewedAt = new Date();
   profile.lastStatusChangeAt = new Date();
@@ -587,6 +628,7 @@ export const updateDegree = async (req: AuthRequest, res: Response): Promise<voi
     res.status(422).json({ success: false, message: "Choose an existing qualification to review." });
     return;
   }
+  if (await blockApprovalWithoutEvidence(req, res, data, "degree", status, Boolean(String(data.profile.education[qualificationIndex]?.degreeDoc || "").trim()))) return;
   const actor = actorFromReq(req);
   let profile;
   try {
@@ -644,8 +686,10 @@ export const updateDemoVideo = async (req: AuthRequest, res: Response): Promise<
     return;
   }
   const { user, profile } = data;
+  if (await blockApprovalWithoutEvidence(req, res, data, "demoVideo", status, hasComponentEvidence(profile, "demoVideo"))) return;
   const previousDocumentStatus = profile.demoVideoStatus;
   profile.demoVideoStatus = status;
+  if (status === "rejected") profile.adminApprovalExempt = false; // a rejection overrides a blanket exemption
   profile.demoVideoRejectionReason = status === "rejected" ? (reason || "") : "";
   profile.demoVideoReviewedAt = new Date();
   profile.lastStatusChangeAt = new Date();
@@ -690,8 +734,10 @@ export const updatePolice = async (req: AuthRequest, res: Response): Promise<voi
     return;
   }
   const { user, profile } = data;
+  if (await blockApprovalWithoutEvidence(req, res, data, "police", status, hasComponentEvidence(profile, "police"))) return;
   const previousDocumentStatus = profile.policeVerificationStatus;
   profile.policeVerificationStatus = status;
+  if (status === "rejected") profile.adminApprovalExempt = false; // a rejection overrides a blanket exemption
   profile.policeRejectionReason = status === "rejected" ? (reason || "") : "";
   profile.policeReviewedAt = new Date();
   profile.lastStatusChangeAt = new Date();
@@ -997,6 +1043,8 @@ export async function syncMarketplaceAndHomeTuition(actor: { name: string; role:
       reason: "Your home tuition access was paused because a verification requirement is no longer met.", ctaArgs: ctaArgs(user), title: "Home tuition paused", message: "Your home tuition access was paused because a verification requirement is no longer met.", link: "/tutor/application-status", type: "verification"
     });
   }
+  // Re-verification bookkeeping (audit T1): status-only, never alters visibility.
+  await safeMarkReverificationVerified(profile._id);
   // Keep the caller's response in sync without writing the stale document back.
   if (typeof responseProfile.set === "function") responseProfile.set(profile.toObject());
 }
@@ -1181,6 +1229,7 @@ export const uploadApplicationDocumentOnBehalf = async (req: AuthRequest, res: R
     });
 
     await syncMarketplaceAndHomeTuition(actorFromReq(req), user, profile);
+    await safeMarkReverificationSubmitted(profile._id);
 
     await NotificationService.publishEvent(user._id.toString(), "verification.rejected", { // Fallback, just for the in-app notif
       title: "Document updated by Administration",
