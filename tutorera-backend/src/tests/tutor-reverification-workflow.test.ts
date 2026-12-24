@@ -242,3 +242,27 @@ describe("audit T1: scheduled reminders", () => {
     expect((await TutorProfile.findById(profile._id).lean())?.reverification?.status).toBe("submitted");
   });
 });
+
+describe("child safety: degree rejection and re-verification visibility", () => {
+  const degreeUrl = (profile: { _id: any }) => `/api/v1/tracking/admin/applications/${profile._id}/degree`;
+  const stored = (profile: { _id: any }) => TutorProfile.findById(profile._id).lean();
+
+  it("rejecting an exempt tutor's degree clears the exemption and removes them", async () => {
+    const { profile } = await makeTutor({ cnicFront: DOCS.cnicFront, videoIntro: DOCS.videoIntro, education: [{ ...DOCS.education[0], verificationStatus: "approved" }] });
+    await TutorProfile.updateOne({ _id: profile._id }, { $set: { "reverification.status": "required" } });
+    const { auth } = await makeAdmin();
+    await auth(request(app).patch(degreeUrl(profile))).send({ status: "rejected", reason: "Certificate is forged", qualificationIndex: 0 }).expect(200);
+    const after = await stored(profile);
+    expect(after).toMatchObject({ adminApprovalExempt: false, marketplaceEligible: false, degreeVerificationStatus: "rejected" });
+    expect(await AuditLog.countDocuments({ action: "degree_rejected", targetId: profile._id.toString() })).toBe(1);
+  });
+
+  it("a tutor in re-verification stays visible through an unrelated admin sync", async () => {
+    const { profile } = await makeTutor({ adminApprovalExempt: false, cnicFront: DOCS.cnicFront, videoIntro: DOCS.videoIntro, education: DOCS.education });
+    await TutorProfile.updateOne({ _id: profile._id }, { $set: { "reverification.status": "required" } });
+    await TutorProfile.updateOne({ _id: profile._id }, { $set: { demoVideoStatus: "pending" } });
+    const { auth } = await makeAdmin();
+    await auth(request(app).patch(`/api/v1/tracking/admin/applications/${profile._id}/cnic`)).send({ status: "approved" }).expect(200);
+    expect(await stored(profile)).toMatchObject({ marketplaceEligible: true, isVerified: true });
+  });
+});
