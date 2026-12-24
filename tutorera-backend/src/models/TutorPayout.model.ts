@@ -8,6 +8,15 @@ export type PayoutState =
   | "failed"       // Transfer failed; booking returns to payoutStatus=pending
   | "cancelled";   // Voided before transfer (e.g. booking disputed)
 
+/** One tutor receivable netted against a payout batch (see TutorRecovery). */
+export interface IPayoutRecoveryOffset {
+  recovery: Types.ObjectId;
+  amount: number;
+  appliedAt: Date;
+  /** Set when the batch failed and the offset was handed back to the receivable. */
+  reversedAt?: Date;
+}
+
 export interface ITutorPayout extends Document {
   /** Globally unique, stable reference for this transfer (PYOUT-<nanoid>). */
   transferRef: string;
@@ -15,7 +24,13 @@ export interface ITutorPayout extends Document {
   /** Bookings included in this payout batch. */
   bookings: Types.ObjectId[];
   currency: string;
+  /** Net amount to transfer: sum of booking payouts minus recoveryOffsetTotal. May be 0, never negative. */
   totalAmount: number;
+  /** Sum of the booking payouts before recovery offsets. Absent on batches created before recoveries existed. */
+  grossAmount?: number;
+  /** Total clawed back from this batch to settle TutorRecovery receivables. */
+  recoveryOffsetTotal?: number;
+  recoveryOffsets?: IPayoutRecoveryOffset[];
   state: PayoutState;
   /** ISO 4217 currency code — must match totalAmount denomination. */
   requestedAt: Date;
@@ -46,6 +61,15 @@ const tutorPayoutSchema = new Schema<ITutorPayout>(
     bookings: [{ type: Schema.Types.ObjectId, ref: "Booking" }],
     currency: { type: String, required: true, trim: true },
     totalAmount: { type: Number, required: true, min: 0 },
+    grossAmount: { type: Number, min: 0 },
+    recoveryOffsetTotal: { type: Number, default: 0, min: 0 },
+    recoveryOffsets: [{
+      _id: false,
+      recovery: { type: Schema.Types.ObjectId, ref: "TutorRecovery", required: true },
+      amount: { type: Number, required: true, min: 0.01 },
+      appliedAt: { type: Date, required: true },
+      reversedAt: { type: Date },
+    }],
     state: {
       type: String,
       enum: ["pending", "requested", "initiated", "completed", "failed", "cancelled"],
@@ -68,5 +92,6 @@ const tutorPayoutSchema = new Schema<ITutorPayout>(
 
 tutorPayoutSchema.index({ tutor: 1, state: 1, requestedAt: -1 });
 tutorPayoutSchema.index({ state: 1, requestedAt: 1 });
+tutorPayoutSchema.index({ "recoveryOffsets.recovery": 1, state: 1 });
 
 export default mongoose.model<ITutorPayout>("TutorPayout", tutorPayoutSchema);

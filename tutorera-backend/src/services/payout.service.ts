@@ -6,6 +6,8 @@ import TutorPayout from "../models/TutorPayout.model";
 import RefundRequest from "../models/RefundRequest.model";
 import GuaranteeClaim from "../models/GuaranteeClaim.model";
 import logger from "../config/logger";
+import { roundMoney } from "../utils/money";
+import { RecoveryError, applyRecoveryOffsets, reverseRecoveryOffsets } from "./tutorRecovery.service";
 
 // ── Currency-qualified minimum thresholds ─────────────────────────────────────
 // Amounts are in the currency's smallest useful unit (not cents; these are
@@ -177,6 +179,15 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
 
           const transferRef = generateTransferRef();
           const now = new Date();
+          const payoutId = new mongoose.Types.ObjectId();
+
+          // Owner policy: refunds paid out after the tutor was paid are recovered from the tutor's next
+          // payout. Net the tutor's open receivables (same currency, oldest first) in this same
+          // transaction; the batch total can reach zero but never goes negative.
+          const recovery = await applyRecoveryOffsets({
+            tutorId: group.tutorId, currency: group.currency, grossAmount: group.total, payoutId, transferRef, session,
+          });
+          const netTotal = recovery.total > 0 ? roundMoney(group.total - recovery.total) : group.total;
 
           // Create ledger record first so we have its ID for the payout row
           const [ledger] = await PaymentLedger.create([{
@@ -187,18 +198,20 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
             status: "processing",
             grossAmount: group.total,
             currency: group.currency,
-            tutorPayable: group.total,
+            tutorPayable: netTotal,
             platformNet: 0,
             settlementStatus: "expected",
-            metadata: { bookingCount: group.bookingIds.length },
+            metadata: { bookingCount: group.bookingIds.length, ...(recovery.total > 0 ? { recoveryOffsetTotal: recovery.total } : {}) },
           }], { session });
 
           const [payout] = await TutorPayout.create([{
+            _id: payoutId,
             transferRef,
             tutor: group.tutorId,
             bookings: group.bookingIds,
             currency: group.currency,
-            totalAmount: group.total,
+            totalAmount: netTotal,
+            ...(recovery.total > 0 ? { grossAmount: group.total, recoveryOffsetTotal: recovery.total, recoveryOffsets: recovery.offsets } : {}),
             state: "requested",
             requestedAt: now,
             ledgerEntry: ledger._id,
@@ -224,13 +237,14 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
           }
 
           logger.info(
-            { transferRef, tutorId: group.tutorId, currency: group.currency, amount: group.total, bookings: group.bookingIds.length, payoutId: payout._id },
+            { transferRef, tutorId: group.tutorId, currency: group.currency, amount: netTotal, recoveryOffset: recovery.total, bookings: group.bookingIds.length, payoutId: payout._id },
             "Payout requested — manual transfer required"
           );
         });
         result.requested++;
       } catch (err) {
-        if (err instanceof PayoutError && (err.code === "BOOKINGS_ALREADY_CLAIMED" || err.code === "BOOKINGS_STATE_CHANGED")) {
+        if ((err instanceof PayoutError && (err.code === "BOOKINGS_ALREADY_CLAIMED" || err.code === "BOOKINGS_STATE_CHANGED"))
+          || (err instanceof RecoveryError && err.code === "RECOVERY_STATE_CHANGED")) {
           result.skippedAlreadyPending++;
           logger.debug({ tutorId: group.tutorId, currency: group.currency }, "Payout group skipped — bookings claimed by concurrent scan");
         } else {
@@ -398,6 +412,9 @@ export async function markPayoutFailed(input: PayoutFailureInput): Promise<void>
       payout.actionedBy = new mongoose.Types.ObjectId(input.adminId);
       payout.adminNote = input.adminNote.trim();
       await payout.save({ session });
+
+      // Hand any recovery offsets netted into this batch back to their receivables (idempotent).
+      await reverseRecoveryOffsets(payout, session, input.adminId);
 
       // Return only bookings that are still processing to pending. Paid bookings
       // must stay paid; held bookings must stay held. Never overwrite a terminal
