@@ -9,6 +9,7 @@ import { refreshRates } from "./exchangeRate.service";
 import { sendAgreementReminders } from "./legalAgreementReminder.service";
 import { sendMissingDocumentsReminders } from "./missingDocumentsReminder.service";
 import { refreshMinorStatus } from "./minorStatus.service";
+import { processReverificationReminders } from "./tutorReverification.service";
 import { processEmailOutbox } from "./emailOutbox.service";
 import { liftExpiredSuspensions } from "../utils/suspensionExpiry";
 import { processStaleCheckoutDigest } from "./staleCheckoutDigest.service";
@@ -25,6 +26,7 @@ export function runScheduledJob(name: ScheduledJobName, io?: Server, replayMeta?
     "agreement-reminder-delivery": () => sendAgreementReminders(io),
     "missing-document-reminder-delivery": () => sendMissingDocumentsReminders(io),
     "minor-status-refresh": () => refreshMinorStatus(),
+    "tutor-reverification-reminders": () => processReverificationReminders(io),
     "suspension-expiry-lift": () => liftExpiredSuspensions(),
     "stale-checkout-digest": () => processStaleCheckoutDigest(),
   };

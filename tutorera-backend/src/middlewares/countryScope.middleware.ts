@@ -36,7 +36,7 @@ export const enforceCountryScope = (req: AuthRequest, res: Response, next: NextF
   // router.use(path) middleware (e.g. the tracking router mounts this at
   // /admin/applications), so req.path alone would be just "/" or "/:id".
   const fullPath = `${req.baseUrl || ""}${req.path}`;
-  const supported = ["/marketplace/requests", "/marketplace/offers", "/markets", "/geography", "/onboarding", "/users", "/safety/cases", "/integrity", "/admin/applications", "/bookings", "/payouts", "/finance/tutor-recoveries"].some((prefix) => fullPath.includes(prefix));
+  const supported = ["/marketplace/requests", "/marketplace/offers", "/markets", "/geography", "/onboarding", "/users", "/safety/cases", "/integrity", "/admin/applications", "/bookings", "/payouts", "/tutor-reverification", "/finance/tutor-recoveries"].some((prefix) => fullPath.includes(prefix));
   if (!supported) {
     res.status(403).json({ success: false, code: "COUNTRY_SCOPE_ROUTE_UNSUPPORTED", message: "This administrative resource is not yet available in country-scoped mode." });
     return;

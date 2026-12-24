@@ -23,6 +23,7 @@ import { flagPendingQualificationBookings } from "../services/qualificationBooki
 import { resolveLocationReferences } from "../services/locationReference.service";
 import { resolveMarket } from "../services/market.service";
 import { syncReviewQueueForProfile } from "../services/verification.service";
+import { isReverificationInProgress, safeMarkReverificationSubmitted } from "../services/tutorReverification.service";
 import { syncMarketplaceAndHomeTuition } from "./tracking.controller";
 import { calculateMarketplaceFees } from "../services/pricing.service";
 import { requestSubjectEligibility, syncApprovedSubjects, findIneligibleNewSubjects, offDisciplineResponse } from "../services/subjectEligibility.service";
@@ -1147,7 +1148,9 @@ export const saveOnboardingStep = async (
   // or the dedicated resubmission screen.
   const verificationResubmitted = ["degreeVerificationStatus", "cnicVerificationStatus", "demoVideoStatus", "policeVerificationStatus"]
     .some((key) => (updateData as any)[key] === "pending");
-  if (verificationResubmitted && (profile.marketplaceEligible || profile.homeTuitionEligible || profile.isVerified)) {
+  // Re-verification (audit T1): tutors asked to supply documents stay live until an admin rejects.
+  const keepLive = isReverificationInProgress(profile);
+  if (verificationResubmitted && !keepLive && (profile.marketplaceEligible || profile.homeTuitionEligible || profile.isVerified)) {
     Object.assign(updateData, {
       verificationStatus: "pending", isVerified: false,
       marketplaceEligible: false, homeTuitionEligible: false,
@@ -1174,7 +1177,7 @@ export const saveOnboardingStep = async (
   // marketplace/home-tuition eligibility from the actual current state
   // (isMarketplaceEligible/isHomeTuitionEligible) rather than pattern-matching
   // on which field just changed, so every step keeps eligibility flags honest.
-  if (stepNum === 2 || stepNum === 4 || stepNum === 5) {
+  if (!keepLive && (stepNum === 2 || stepNum === 4 || stepNum === 5)) {
     const tutorUserForSync = await User.findById(req.user?._id);
     if (tutorUserForSync) {
       await syncMarketplaceAndHomeTuition(
@@ -1192,6 +1195,7 @@ export const saveOnboardingStep = async (
     } catch (err) {
       console.error("[VerificationWorkflow] Failed to sync review queue:", err);
     }
+    await safeMarkReverificationSubmitted(updated._id);
   }
 
   // ── Tutor Application Tracking: ensure applicationId + token exist ──
