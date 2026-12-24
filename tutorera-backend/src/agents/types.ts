@@ -14,6 +14,8 @@ export interface EvidenceReference {
   queryScope: string;
   retrievedAt: string;
   dataFreshness: "realtime" | "cached" | "stale";
+  recordCount?: number;
+  parameters?: Record<string, unknown>;
 }
 
 export interface AgentResult {
@@ -30,6 +32,9 @@ export interface AgentResult {
 export interface AgentCapability {
   name: string;
   description: string;
+  permission?: string;
+  mutability?: "read-only";
+  dataSensitivity?: "aggregate" | "operational";
 }
 
 export interface AgentDefinition {

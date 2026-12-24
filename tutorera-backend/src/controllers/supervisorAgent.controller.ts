@@ -3,6 +3,7 @@ import { AuthRequest } from "../types";
 import { AGENT_REGISTRY } from "../agents/registry";
 import { planSupervisor, executeSupervisor } from "../agents/supervisor";
 import { logAudit } from "../utils/logAudit";
+import SupervisorExecution from "../models/SupervisorExecution.model";
 
 // GET /api/admin/agents
 // List all registered specialist agents with capabilities and status
@@ -43,6 +44,19 @@ export const executeAgentQuery = async (req: AuthRequest, res: Response): Promis
   const requestedBy = req.user?._id?.toString() ?? "unknown";
 
   const result = await executeSupervisor(query, requestedBy);
+  const successful = result.agentResults.filter((item) => item.status === "success").length;
+  const status = successful === result.agentResults.length ? "success" : successful > 0 ? "partial" : "failed";
+  await SupervisorExecution.create({
+    correlationId: result.correlationId,
+    requestedBy,
+    intent: result.intent,
+    status,
+    selectedAgents: result.agentResults.map((item) => item.agentId),
+    agentStatuses: result.agentResults.map((item) => ({ agentId: item.agentId, status: item.status, confidence: item.confidence })),
+    durationMs: result.executionDurationMs,
+    warnings: result.warnings,
+    result: result.aggregatedFindings,
+  });
 
   await logAudit({
     action: "supervisor.execute",
