@@ -145,8 +145,14 @@ function BookingCard({ booking }: { booking: DashBooking }) {
       });
       setStudentRated(true);
       setShowStudentRatingModal(false);
-      showSuccess("Rating submitted successfully");
+      showSuccess("Rating submitted. It is pending admin review and will count once approved.");
     } catch (err) {
+      // The API answers 400 "already rated" for a duplicate: reflect that instead of offering the button again.
+      const status = (err as { response?: { status?: number; data?: { message?: string } } })?.response?.status;
+      if (status === 409 || (status === 400 && /already rated/i.test((err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? ""))) {
+        setStudentRated(true);
+        setShowStudentRatingModal(false);
+      }
       showError(err, "Failed to submit rating. Please try again.");
     }
   };
@@ -220,6 +226,13 @@ function BookingCard({ booking }: { booking: DashBooking }) {
         <button type="button" className={s.btnWarning} style={{ marginBottom: '0.5rem' }} onClick={() => router.push(`/support?bookingId=${booking._id}`)}>
           🆘 Need Help?
         </button>
+
+        {/* ── Billing dispute — payment problems on this booking (raise, statements, appeal) ── */}
+        {["completed", "upcoming", "ongoing"].includes(booking.status) && ["confirmed", "partially_refunded", "chargeback", "disputed"].includes(booking.paymentStatus ?? "") && (
+          <button type="button" className={s.btnWarning} style={{ marginBottom: '0.5rem' }} onClick={() => router.push(`/bookings/${booking._id}/dispute`)}>
+            {booking.paymentStatus === "disputed" ? "⚠️ View Dispute" : "⚠️ Billing Dispute"}
+          </button>
+        )}
 
         {booking.status === "completed" && !studentRated && (
           <button type="button" className={s.btnPurple} onClick={() => setShowStudentRatingModal(true)}>
@@ -680,7 +693,7 @@ export default function TutorDashboard({ userName, userAvatar, userId }: Props) 
   const [loadingRec, setLoadingRec] = useState(false);
   const [requests, setRequests]     = useState<DashRequest[]>([]);
   const [directRequests, setDirectRequests] = useState<DashDirectRequest[]>([]);
-  const [myReviews, setMyReviews] = useState<Array<{_id:string;student:{name:string;avatar?:string};rating:number;comment:string;createdAt:string;tutorResponse?:string;tutorRespondedAt?:string}>>([]);
+  const [myReviews, setMyReviews] = useState<Array<{_id:string;student:{name:string;avatar?:string};rating:number;comment:string;createdAt:string;tutorResponse?:string;tutorRespondedAt?:string;moderationStatus?:"pending"|"approved"|"rejected";moderationNote?:string}>>([]);
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [respondingTo, setRespondingTo] = useState<string|null>(null);
   const [responseText, setResponseText] = useState("");
@@ -797,9 +810,14 @@ export default function TutorDashboard({ userName, userAvatar, userId }: Props) 
     if (tab === "browse") fetchDirectRequests();
     if (tab === "reviews" && myReviews.length === 0) {
       setLoadingReviews(true);
-      axiosInstance.get(`/reviews/${userId}?limit=50`).then(res => {
-        setMyReviews(res.data.reviews ?? []);
-      }).catch(() => setMyReviews([])).finally(() => setLoadingReviews(false));
+      // Prefer the tutor's own list (includes reviews still pending admin review, with their
+      // moderation status); fall back to the public approved-only list when that endpoint is unavailable.
+      axiosInstance.get("/reviews/mine?limit=50")
+        .then(res => res.data.reviews ?? [])
+        .catch(() => axiosInstance.get(`/reviews/${userId}?limit=50`).then(res => res.data.reviews ?? []))
+        .then(list => setMyReviews(list))
+        .catch(() => setMyReviews([]))
+        .finally(() => setLoadingReviews(false));
     }
   }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1201,6 +1219,11 @@ export default function TutorDashboard({ userName, userAvatar, userId }: Props) 
                     </div>
                   </div>
 
+                  {review.moderationStatus && review.moderationStatus !== "approved" && (
+                    <p style={{ margin: "0.5rem 0 0", fontSize: "0.72rem", fontWeight: 700, color: review.moderationStatus === "pending" ? "#92400e" : "#991b1b" }}>
+                      {review.moderationStatus === "pending" ? "Pending admin review · not public yet" : `Not published${review.moderationNote ? `: ${review.moderationNote}` : ""}`}
+                    </p>
+                  )}
                   <p style={{ margin: "0.6rem 0 0", color: "#374151", fontSize: "0.875rem", lineHeight: 1.6 }}>{review.comment}</p>
 
                   {review.tutorResponse ? (

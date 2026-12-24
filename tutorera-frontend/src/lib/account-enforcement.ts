@@ -71,11 +71,3 @@ export function buildEnforcementPayload(values: EnforcementFormValues, countryCo
     ...(countryCode ? { countryCode } : {}),
   };
 }
-
-/** Message from an API error (422 policy violations included), else a fallback. */
-export function apiErrorMessage(err: unknown, fallback: string): string {
-  const e = err as { response?: { data?: { message?: unknown } }; message?: unknown };
-  const msg = e?.response?.data?.message;
-  if (typeof msg === "string" && msg.trim()) return msg;
-  return fallback;
-}

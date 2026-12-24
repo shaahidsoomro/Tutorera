@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { ShieldAlert, Search } from "lucide-react";
 import api from "@/lib/axios";
 import { showSuccess } from "@/lib/toast";
-import { apiErrorMessage, buildEnforcementPayload, MIN_ENFORCEMENT_REASON, validateEnforcement, type EnforcementFieldErrors } from "@/lib/account-enforcement";
+import { apiErrorMessage } from "@/lib/api-errors";
+import { buildEnforcementPayload, MIN_ENFORCEMENT_REASON, validateEnforcement, type EnforcementFieldErrors } from "@/lib/account-enforcement";
 
 const C = UI_COLORS;
 
