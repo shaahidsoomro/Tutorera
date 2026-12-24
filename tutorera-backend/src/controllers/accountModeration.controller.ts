@@ -8,6 +8,7 @@ import { hasPermission, Permission } from "../config/rbac";
 import { logAudit } from "../utils/logAudit";
 
 type EnforcementAction = "suspend" | "ban" | "reinstate" | "delete";
+const MIN_REASON_LENGTH = 10;
 const permissionFor: Record<EnforcementAction, Permission> = { suspend: "users.suspend", ban: "users.ban", reinstate: "users.reinstate", delete: "users.delete" };
 
 function canManageTarget(req: AuthRequest, target: { _id: { toString(): string }; role?: string; adminRole?: string }, permission: Permission): string | null {
@@ -25,6 +26,11 @@ export const enforceAccountAction = async (req: AuthRequest, res: Response): Pro
   const suspendedUntil = req.body?.suspendedUntil ? new Date(req.body.suspendedUntil) : undefined;
   if (!(["suspend", "ban", "reinstate", "delete"] as string[]).includes(action)) { res.status(422).json({ success: false, message: "A valid enforcement action is required." }); return; }
   if (!reason || reason.length > 1000) { res.status(422).json({ success: false, message: "A reason of up to 1,000 characters is required." }); return; }
+  // Suspensions and reinstatements need a meaningful written reason (A7). An
+  // indefinite suspension (no end date) must also cite an existing safety case;
+  // a timed one needs only the reason. Bans/deletions always need a safety case.
+  if ((action === "suspend" || action === "reinstate") && reason.length < MIN_REASON_LENGTH) { res.status(422).json({ success: false, message: `A written reason of at least ${MIN_REASON_LENGTH} characters is required for a ${action}.` }); return; }
+  if (action === "suspend" && !suspendedUntil && !safetyCaseId) { res.status(422).json({ success: false, message: "An indefinite suspension must reference a safety case (safetyCaseId); otherwise provide a suspendedUntil end date." }); return; }
   if (action === "suspend" && suspendedUntil && (Number.isNaN(suspendedUntil.getTime()) || suspendedUntil <= new Date())) { res.status(422).json({ success: false, message: "Suspension expiry must be in the future." }); return; }
   const target = await User.findById(req.params.id);
   if (!target) { res.status(404).json({ success: false, message: "User not found." }); return; }
@@ -38,7 +44,9 @@ export const enforceAccountAction = async (req: AuthRequest, res: Response): Pro
     if (!safetyCase) { res.status(422).json({ success: false, message: "The safety case must belong to this user." }); return; }
   }
   if ((action === "ban" || action === "delete") && !safetyCaseId) { res.status(422).json({ success: false, message: "A safety case is required for a ban or administrative deletion." }); return; }
-  if (action === "reinstate" && target.moderationStatus !== "suspended") { res.status(409).json({ success: false, message: "Only suspended accounts can be reinstated." }); return; }
+  // Legacy accounts deactivated before the ledger existed are inactive with the default "active" status.
+  const legacyDeactivated = target.isActive === false && (!target.moderationStatus || target.moderationStatus === "active");
+  if (action === "reinstate" && target.moderationStatus !== "suspended" && !legacyDeactivated) { res.status(409).json({ success: false, message: "Only suspended accounts can be reinstated." }); return; }
   if (action !== "reinstate" && (target.isDeleted || target.moderationStatus === "deleted")) { res.status(409).json({ success: false, message: "A deleted account cannot be changed." }); return; }
   if (action === "ban" && target.moderationStatus === "banned") { res.status(409).json({ success: false, message: "This account is already banned." }); return; }
 
@@ -53,7 +61,7 @@ export const enforceAccountAction = async (req: AuthRequest, res: Response): Pro
   if (safetyCase) { safetyCase.status = "resolved"; safetyCase.actionTaken = action === "suspend" ? "account_suspended" : action === "ban" ? "account_banned" : "none"; safetyCase.resolutionSummary = reason; safetyCase.resolvedAt = now; safetyCase.assignedOfficer = req.user?._id; await safetyCase.save(); }
   const auditAction = action === "suspend" ? "account_suspended" : action === "ban" ? "account_banned" : action === "reinstate" ? "account_reinstated" : "account_deleted";
   await logAudit({ action: auditAction, actor: req.user?.name, actorId: req.user?._id?.toString(), entity: "User", targetId: target._id.toString(), targetName: target.name, metadata: { reason, safetyCaseId, enforcementId: event._id.toString(), previousStatus, resultingStatus: target.moderationStatus, suspendedUntil } });
-  res.json({ success: true, user: target, enforcement: event });
+  res.json({ success: true, message: `User ${action === "reinstate" ? "reinstated" : action === "suspend" ? "suspended" : action === "ban" ? "banned" : "deleted"}`, user: target, enforcement: event });
 };
 
 export const getAccountEnforcementHistory = async (req: AuthRequest, res: Response): Promise<void> => {

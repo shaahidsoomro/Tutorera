@@ -1442,15 +1442,34 @@ export const rejectBid = async (req: AuthRequest, res: Response): Promise<void> 
     return;
   }
 
-  bid.status = "rejected";
-  await bid.save();
+  // B4: an offer whose checkout has started (or whose outcome is unknown) may
+  // still settle at the gateway. Refuse the rejection so a late payment cannot
+  // land on a rejected offer and strand the request in awaiting_payment.
+  if (bid.status === "payment_pending" && (bid.checkoutStartedAt || bid.paymentOutcomeUnknown)) {
+    res.status(409).json({ success: false, code: "PAYMENT_IN_PROGRESS", message: "A payment is being processed for this offer. It cannot be rejected until it completes or is reviewed by support." });
+    return;
+  }
 
-  // B4: If the request is awaiting payment (a bid was accepted and the student
-  // is paying), rejecting any bid leaves the request stuck in awaiting_payment
-  // forever. Reset it to receiving_offers so another bid can be accepted.
-  if (request.status === "awaiting_payment") {
-    request.status = "receiving_offers";
-    await request.save();
+  const wasPaymentHold = bid.status === "payment_pending";
+  const rejected = await Bid.updateOne(
+    { _id: bid._id, status: bid.status, checkoutStartedAt: { $exists: false }, paymentOutcomeUnknown: { $ne: true } },
+    { $set: { status: "rejected" }, $unset: { paymentPendingExpiresAt: "", paymentReservationId: "", paymentOutcomeUnknown: "" } }
+  );
+  if (!rejected.matchedCount) {
+    res.status(409).json({ success: false, code: "OFFER_CHANGED", message: "This offer changed. Refresh and try again." });
+    return;
+  }
+  bid.status = "rejected";
+
+  // Only releasing the offer actually being held frees the request. Rejecting
+  // some other offer while one is being paid must not disturb that payment.
+  if (wasPaymentHold) {
+    await Booking.updateMany({ bid: bid._id, paymentStatus: "pending", status: "upcoming" }, { $set: { status: "cancelled", cancelReason: "Offer rejected before payment" } });
+    await Request.updateOne(
+      { _id: request._id, status: "awaiting_payment", acceptedOffer: bid._id },
+      { $set: { status: "open" }, $unset: { acceptedOffer: "", finalAgreedRate: "" } }
+    );
+    request.status = request.status === "awaiting_payment" && String(request.acceptedOffer || "") === String(bid._id) ? "open" : request.status;
   }
 
   if (request.isDirect && isTargetTutorDecline) {
