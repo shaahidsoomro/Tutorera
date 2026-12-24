@@ -139,12 +139,13 @@ export function sortByRisk<T extends { risk: number; profile: Record<string, any
   });
 }
 
-export async function detectReverificationCandidates(options: { tutorIds?: string[] } = {}): Promise<ReverificationCandidate[]> {
+export async function detectReverificationCandidates(options: { tutorIds?: string[]; countryCode?: string } = {}): Promise<ReverificationCandidate[]> {
   const filter: Record<string, any> = {
     verificationStatus: "approved",
     $or: [{ marketplaceEligible: true }, { adminApprovalExempt: true }],
   };
   if (options.tutorIds?.length) filter._id = { $in: options.tutorIds };
+  if (options.countryCode) filter.countryCode = options.countryCode;
   const profiles = await TutorProfile.find(filter).select(CAMPAIGN_SELECT).lean();
   const out: ReverificationCandidate[] = [];
   for (const profile of profiles as Array<Record<string, any>>) {

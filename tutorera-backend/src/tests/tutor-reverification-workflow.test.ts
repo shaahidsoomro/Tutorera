@@ -100,6 +100,14 @@ describe("audit T1: submission and verification through the existing flow", () =
     const done = await TutorProfile.findById(profile._id).lean();
     expect(done?.reverification?.verifiedAt).toBeTruthy();
     expect(await AuditLog.countDocuments({ action: "tutor_reverification_verified" })).toBe(1);
+    // Owner decision: the blanket exemption is cleared once the evidence is verified.
+    expect(done?.adminApprovalExempt).toBe(false);
+  });
+
+  it("does not clear the exemption before the tutor is verified", async () => {
+    const { profile } = await makeBulkVerifiedHomeTutor();
+    await enrol(profile._id.toString());
+    expect((await TutorProfile.findById(profile._id).lean())?.adminApprovalExempt).toBe(true);
   });
 
   it("approving a queue item whose document is missing requires an override reason", async () => {
@@ -112,6 +120,46 @@ describe("audit T1: submission and verification through the existing flow", () =
     expect(refused.body.missing).toEqual(["missing_identity_document"]);
     await auth(request(app).post(`/api/v1/admin/verification/queue/${review._id}/approve`))
       .send({ overrideReason: "Original sighted at the office" }).expect(200);
+  });
+});
+
+describe("audit T1: uploading re-verification documents does not pause a live tutor", () => {
+  const live = (p: any) => ({ isVerified: p.isVerified, marketplaceEligible: p.marketplaceEligible, verificationStatus: p.verificationStatus });
+
+  it.each(["required", "overdue", "submitted"])("keeps a %s tutor live after an upload", async (status) => {
+    const { user, profile } = await makeBulkVerifiedHomeTutor();
+    await enrol(profile._id.toString());
+    await TutorProfile.updateOne({ _id: profile._id }, { $set: { "reverification.status": status } });
+    const before = live(await TutorProfile.findById(profile._id).lean());
+    expect(before.marketplaceEligible).toBe(true);
+
+    await request(app).post("/api/v1/upload/verification").set("Authorization", `Bearer ${tutorToken(user)}`)
+      .attach("cnicFront", FILE, "cnic.pdf").expect(200);
+    const after = await TutorProfile.findById(profile._id).lean();
+    expect(live(after)).toEqual(before);
+    expect(after?.cnicVerificationStatus).toBe("pending"); // still queued for review
+    expect(await TutorDocumentReview.countDocuments({ tutorProfile: profile._id, component: "cnic", status: "pending" })).toBe(1);
+  });
+
+  it("an admin rejection still removes them", async () => {
+    const { user, profile } = await makeBulkVerifiedHomeTutor();
+    await enrol(profile._id.toString());
+    await request(app).post("/api/v1/upload/verification").set("Authorization", `Bearer ${tutorToken(user)}`)
+      .attach("cnicFront", FILE, "cnic.pdf").expect(200);
+    const { auth } = await makeAdmin();
+    const review = await TutorDocumentReview.findOne({ tutorProfile: profile._id, component: "cnic" });
+    await auth(request(app).post(`/api/v1/admin/verification/queue/${review!._id}/reject`)).send({ reason: "Document is unreadable" }).expect(200);
+    const stored = await TutorProfile.findById(profile._id).lean();
+    expect(stored?.marketplaceEligible).toBe(false);
+    expect(stored?.isVerified).toBe(false);
+  });
+
+  it("everyone else keeps the normal pause-on-replacement behaviour", async () => {
+    const { user, profile } = await makeTutor({ adminApprovalExempt: false, cnicFront: DOCS.cnicFront, education: DOCS.education });
+    await request(app).post("/api/v1/upload/verification").set("Authorization", `Bearer ${tutorToken(user)}`)
+      .attach("cnicFront", FILE, "cnic.pdf").expect(200);
+    const after = await TutorProfile.findById(profile._id).lean();
+    expect(after).toMatchObject({ marketplaceEligible: false, isVerified: false, verificationStatus: "pending" });
   });
 });
 

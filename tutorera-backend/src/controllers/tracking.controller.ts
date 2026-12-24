@@ -475,6 +475,7 @@ export const updateCnic = async (req: AuthRequest, res: Response): Promise<void>
   if (await blockApprovalWithoutEvidence(req, res, data, "cnic", status, hasComponentEvidence(profile, "cnic"))) return;
   const previousDocumentStatus = profile.cnicVerificationStatus;
   profile.cnicVerificationStatus = status;
+  if (status === "rejected") profile.adminApprovalExempt = false; // a rejection overrides a blanket exemption
   profile.cnicRejectionReason = status === "rejected" ? (reason || "") : "";
   profile.cnicReviewedAt = new Date();
   profile.lastStatusChangeAt = new Date();
@@ -688,6 +689,7 @@ export const updateDemoVideo = async (req: AuthRequest, res: Response): Promise<
   if (await blockApprovalWithoutEvidence(req, res, data, "demoVideo", status, hasComponentEvidence(profile, "demoVideo"))) return;
   const previousDocumentStatus = profile.demoVideoStatus;
   profile.demoVideoStatus = status;
+  if (status === "rejected") profile.adminApprovalExempt = false; // a rejection overrides a blanket exemption
   profile.demoVideoRejectionReason = status === "rejected" ? (reason || "") : "";
   profile.demoVideoReviewedAt = new Date();
   profile.lastStatusChangeAt = new Date();
@@ -735,6 +737,7 @@ export const updatePolice = async (req: AuthRequest, res: Response): Promise<voi
   if (await blockApprovalWithoutEvidence(req, res, data, "police", status, hasComponentEvidence(profile, "police"))) return;
   const previousDocumentStatus = profile.policeVerificationStatus;
   profile.policeVerificationStatus = status;
+  if (status === "rejected") profile.adminApprovalExempt = false; // a rejection overrides a blanket exemption
   profile.policeRejectionReason = status === "rejected" ? (reason || "") : "";
   profile.policeReviewedAt = new Date();
   profile.lastStatusChangeAt = new Date();

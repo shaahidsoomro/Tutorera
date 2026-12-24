@@ -48,7 +48,7 @@ export async function makeTutor(overrides: Record<string, any> = {}, userOverrid
   return { user, profile };
 }
 
-export async function makeAdmin(adminRole = "super_admin") {
+export async function makeAdmin(adminRole = "super_admin", allowedCountryCodes?: string[]) {
   counter += 1;
   const admin = await User.create({
     name: `Admin ${counter}`,
@@ -56,6 +56,7 @@ export async function makeAdmin(adminRole = "super_admin") {
     password: "Password123!",
     role: "admin",
     adminRole,
+    ...(allowedCountryCodes ? { allowedCountryCodes } : {}),
   });
   const token = generateToken(admin._id.toString(), "admin");
   return { admin, token, auth: (req: request.Test) => req.set("Authorization", `Bearer ${token}`) };

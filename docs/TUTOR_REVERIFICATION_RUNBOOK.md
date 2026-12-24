@@ -19,3 +19,10 @@ Owner decision: tutors verified through the old bulk-verify path (components app
 ## Status model
 
 `none` -> `required` (campaign) -> `submitted` (evidence uploaded via the existing document flow) -> `verified` (admin approved every required component, each backed by a stored document). `required` past `dueAt` -> `overdue` (daily job `tutor-reverification-reminders`, 03:00 UTC). An overdue tutor can still submit and be verified.
+
+## Owner decisions applied
+- **Country admins:** `GET /summary` and `GET /queue` are available to `country_admin` scoped to their own country (existing `enforceCountryScope`; other countries return 403 `COUNTRY_SCOPE_DENIED` with no data). `POST /campaign` is forced to their country (`countryCode` filter); platform admins may pass an optional `countryCode`.
+- **Uploads do not pause a live tutor** whose status is `required`, `overdue` or `submitted`; they stay visible until an admin **rejects** a core component (a rejection also clears `adminApprovalExempt`, otherwise the exemption would keep them live). Everyone else keeps the normal pause-on-replacement behaviour.
+- **`adminApprovalExempt` is cleared** when a tutor becomes `verified` with evidence.
+- Due days 30; reminders at 14/7/3/1 days.
+

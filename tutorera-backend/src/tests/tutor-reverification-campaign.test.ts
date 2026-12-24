@@ -164,10 +164,9 @@ describe("audit T1: admin reads and permissions", () => {
     expect(page2.body.items).toHaveLength(2);
   });
 
-  it("requires tutor.verify to run the campaign, tutor.read to read, and rejects non-admins and country admins", async () => {
+  it("requires tutor.verify to run the campaign, tutor.read to read, and rejects non-admins", async () => {
     const analyst = await makeAdmin("analyst"); // tutor.read, no tutor.verify
     const finance = await makeAdmin("finance"); // no tutor access
-    const country = await makeAdmin("country_admin");
     const tutor = await makeTutor({});
 
     await request(app).get("/api/v1/admin/tutor-reverification/summary").expect(401);
@@ -176,9 +175,61 @@ describe("audit T1: admin reads and permissions", () => {
     await analyst.auth(request(app).post("/api/v1/admin/tutor-reverification/campaign")).send({}).expect(403);
     await finance.auth(request(app).get("/api/v1/admin/tutor-reverification/summary")).expect(403);
     await finance.auth(request(app).post("/api/v1/admin/tutor-reverification/campaign")).send({}).expect(403);
-    await country.auth(request(app).get("/api/v1/admin/tutor-reverification/summary")).expect(403);
-    await country.auth(request(app).post("/api/v1/admin/tutor-reverification/campaign")).send({}).expect(403);
     await request(app).post("/api/v1/admin/tutor-reverification/campaign")
       .set("Authorization", `Bearer ${tutorToken(tutor.user)}`).send({}).expect(403);
+  });
+});
+
+describe("audit T1: country-scoped administrators", () => {
+  async function seedTwoCountries() {
+    const pk = await makeTutor({ countryCode: "PK", teachingMode: "in-person", policeVerificationStatus: "approved" });
+    const ae = await makeTutor({ countryCode: "AE", teachingMode: "in-person", policeVerificationStatus: "approved" });
+    await runReverificationCampaign({ dryRun: false, countryCode: "AE", tutorIds: [id(ae)] }, actor, fakeIo);
+    await runReverificationCampaign({ dryRun: false, countryCode: "PK", tutorIds: [id(pk)] }, actor, fakeIo);
+    return { pk, ae };
+  }
+
+  it("scopes summary and queue to the admin's own country and denies other countries without data", async () => {
+    const { pk, ae } = await seedTwoCountries();
+    const country = await makeAdmin("country_admin", ["PK"]);
+
+    const summary = await country.auth(request(app).get("/api/v1/admin/tutor-reverification/summary")).expect(200);
+    expect(summary.body.summary.byStatus.required).toBe(1);
+    const queue = await country.auth(request(app).get("/api/v1/admin/tutor-reverification/queue")).expect(200);
+    expect(queue.body.items.map((i: any) => String(i._id))).toEqual([id(pk)]);
+    expect(JSON.stringify(queue.body)).not.toContain(id(ae));
+
+    const denied = await country.auth(request(app).get("/api/v1/admin/tutor-reverification/queue?countryCode=AE")).expect(403);
+    expect(denied.body.code).toBe("COUNTRY_SCOPE_DENIED");
+    expect(JSON.stringify(denied.body)).not.toContain(id(ae));
+  });
+
+  it("a country admin's campaign is forced to their country, even when naming another country's tutor", async () => {
+    const pk = await makeTutor({ countryCode: "PK" });
+    const ae = await makeTutor({ countryCode: "AE" });
+    const country = await makeAdmin("country_admin", ["PK"]);
+
+    const dry = await country.auth(request(app).post("/api/v1/admin/tutor-reverification/campaign")).send({ tutorIds: [id(pk), id(ae)] }).expect(200);
+    expect(dry.body.result).toMatchObject({ dryRun: true, countryCode: "PK", detected: 1 });
+    await country.auth(request(app).post("/api/v1/admin/tutor-reverification/campaign")).send({ countryCode: "AE" }).expect(403);
+
+    await country.auth(request(app).post("/api/v1/admin/tutor-reverification/campaign")).send({ dryRun: false, tutorIds: [id(pk), id(ae)] }).expect(200);
+    expect((await TutorProfile.findById(pk.profile._id).lean())?.reverification?.status).toBe("required");
+    expect((await TutorProfile.findById(ae.profile._id).lean())?.reverification?.status).toBe("none");
+  });
+
+  it("a multi-country admin must pick a country; a platform admin may optionally filter by one", async () => {
+    const pk = await makeTutor({ countryCode: "PK" });
+    await makeTutor({ countryCode: "AE" });
+    const multi = await makeAdmin("country_admin", ["PK", "AE"]);
+    await multi.auth(request(app).get("/api/v1/admin/tutor-reverification/summary")).expect(400);
+    await multi.auth(request(app).get("/api/v1/admin/tutor-reverification/summary?countryCode=PK")).expect(200);
+
+    const { auth } = await makeAdmin();
+    const all = await auth(request(app).post("/api/v1/admin/tutor-reverification/campaign")).send({}).expect(200);
+    expect(all.body.result.detected).toBe(2);
+    const only = await auth(request(app).post("/api/v1/admin/tutor-reverification/campaign")).send({ countryCode: "pk" }).expect(200);
+    expect(only.body.result).toMatchObject({ countryCode: "PK", detected: 1 });
+    expect(only.body.result.sampleTutorIds).toEqual([id(pk)]);
   });
 });

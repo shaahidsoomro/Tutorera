@@ -97,6 +97,8 @@ export interface CampaignInput {
   tutorIds?: string[];
   onlyHomeTuition?: boolean;
   dueInDays?: number;
+  /** Restrict to one country (forced to the admin's scope for country_admin). */
+  countryCode?: string;
 }
 
 export interface CampaignActor {
@@ -123,7 +125,7 @@ export async function runReverificationCampaign(input: CampaignInput, actor: Cam
   const dueInDays = input.dueInDays ?? REVERIFICATION_DUE_DAYS;
   const limit = Math.min(input.limit ?? REVERIFICATION_DEFAULT_CAMPAIGN_LIMIT, REVERIFICATION_MAX_CAMPAIGN_LIMIT);
 
-  let detected = await detectReverificationCandidates({ tutorIds: input.tutorIds });
+  let detected = await detectReverificationCandidates({ tutorIds: input.tutorIds, countryCode: input.countryCode });
   if (input.onlyHomeTuition) detected = detected.filter((candidate) => candidate.homeTuition);
 
   const alreadyInCampaign = detected.filter((candidate) =>
@@ -134,6 +136,7 @@ export async function runReverificationCampaign(input: CampaignInput, actor: Cam
   const report = {
     dryRun,
     dueInDays,
+    countryCode: input.countryCode ?? null,
     detected: detected.length,
     alreadyInCampaign: alreadyInCampaign.length,
     eligible: eligible.length,
@@ -204,18 +207,21 @@ export async function runReverificationCampaign(input: CampaignInput, actor: Cam
 // Admin reads
 // ---------------------------------------------------------------------------
 
-export async function getReverificationSummary(now: Date = new Date()) {
+export async function getReverificationSummary(now: Date = new Date(), countryCode?: string) {
+  const scope: Record<string, any> = countryCode ? { countryCode } : {};
   const [statusRows, reasonRows, overdue, dueSoon] = await Promise.all([
     TutorProfile.aggregate([
+      { $match: scope },
       { $group: { _id: { $ifNull: ["$reverification.status", "none"] }, count: { $sum: 1 } } },
     ]),
     TutorProfile.aggregate([
-      { $match: { "reverification.status": { $in: ["required", "submitted", "overdue"] } } },
+      { $match: { ...scope, "reverification.status": { $in: ["required", "submitted", "overdue"] } } },
       { $unwind: "$reverification.reasons" },
       { $group: { _id: "$reverification.reasons", count: { $sum: 1 } } },
     ]),
-    TutorProfile.countDocuments({ "reverification.status": "overdue" }),
+    TutorProfile.countDocuments({ ...scope, "reverification.status": "overdue" }),
     TutorProfile.countDocuments({
+      ...scope,
       "reverification.status": "required",
       "reverification.dueAt": { $gt: now, $lte: new Date(now.getTime() + 7 * DAY_MS) },
     }),
@@ -227,12 +233,12 @@ export async function getReverificationSummary(now: Date = new Date()) {
   return { byStatus, byReason, overdue, dueWithin7Days: dueSoon, dueDaysDefault: REVERIFICATION_DUE_DAYS };
 }
 
-export async function getReverificationQueue(options: { page?: number; limit?: number; status?: string }) {
+export async function getReverificationQueue(options: { page?: number; limit?: number; status?: string; countryCode?: string }) {
   const page = Math.max(1, Math.floor(options.page || 1));
   const limit = Math.min(100, Math.max(1, Math.floor(options.limit || 25)));
   const allowed = ["required", "submitted", "overdue", "verified"];
   const statuses = options.status && allowed.includes(options.status) ? [options.status] : ["required", "submitted", "overdue"];
-  const match: Record<string, any> = { "reverification.status": { $in: statuses } };
+  const match: Record<string, any> = { "reverification.status": { $in: statuses }, ...(options.countryCode ? { countryCode: options.countryCode } : {}) };
 
   const [items, total] = await Promise.all([
     TutorProfile.aggregate([
@@ -285,6 +291,12 @@ export async function getReverificationQueue(options: { page?: number; limit?: n
 // ---------------------------------------------------------------------------
 // Tutor view
 // ---------------------------------------------------------------------------
+
+/** A tutor the campaign is waiting on (or reviewing) stays live until an admin rejects. */
+export function isReverificationInProgress(profile: { reverification?: { status?: string } | null } | null | undefined): boolean {
+  const status = profile?.reverification?.status;
+  return status === "required" || status === "overdue" || status === "submitted";
+}
 
 export function buildTutorView(profile: Record<string, any> | null | undefined, now: Date = new Date()) {
   const state = profile?.reverification;
@@ -354,7 +366,7 @@ export async function markReverificationSubmitted(profileId: string | mongoose.T
  */
 export async function markReverificationVerifiedIfComplete(profileId: string | mongoose.Types.ObjectId): Promise<boolean> {
   const profile: any = await TutorProfile.findById(profileId)
-    .select("reverification teachingMode policeVerificationStatus cnicVerificationStatus degreeVerificationStatus cnicFront policeCertificate education.degreeDoc")
+    .select("reverification adminApprovalExempt teachingMode policeVerificationStatus cnicVerificationStatus degreeVerificationStatus cnicFront policeCertificate education.degreeDoc")
     .lean();
   const status = profile?.reverification?.status;
   if (status !== "required" && status !== "submitted" && status !== "overdue") return false;
@@ -365,10 +377,18 @@ export async function markReverificationVerifiedIfComplete(profileId: string | m
 
   const result = await TutorProfile.updateOne(
     { _id: profileId, "reverification.status": { $in: ["required", "submitted", "overdue"] } },
-    { $set: { "reverification.status": "verified", "reverification.verifiedAt": new Date() } }
+    {
+      // Owner decision: once the evidence is verified, the blanket exemption that
+      // let the tutor bypass every gate is no longer needed and is cleared.
+      $set: { "reverification.status": "verified", "reverification.verifiedAt": new Date(), adminApprovalExempt: false },
+      $unset: { adminApprovalExemptAt: 1, adminApprovalExemptBy: 1 },
+    }
   );
   if (result.modifiedCount === 1) {
-    await logAudit({ action: "tutor_reverification_verified", actor: "System", entity: "TutorProfile", targetId: String(profileId) });
+    await logAudit({
+      action: "tutor_reverification_verified", actor: "System", entity: "TutorProfile", targetId: String(profileId),
+      metadata: { adminApprovalExemptCleared: Boolean(profile.adminApprovalExempt) },
+    });
   }
   return result.modifiedCount === 1;
 }

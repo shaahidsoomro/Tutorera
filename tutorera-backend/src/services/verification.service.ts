@@ -324,6 +324,9 @@ export async function rejectComponent(
     profile.isVerified = false;
     profile.marketplaceEligible = false;
     profile.verificationStatus = "rejected";
+    // An explicit rejection overrides a blanket exemption (the pre-save hook
+    // would otherwise keep an exempt tutor verified and visible).
+    profile.adminApprovalExempt = false;
   }
 
   const tutorUser = await User.findById(item.tutor).select("name email applicationId");
