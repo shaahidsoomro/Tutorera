@@ -1,7 +1,14 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 
 export interface IClaimAttachment {
-  url: string;
+  // Legacy attachments (uploaded before private evidence storage) carry a
+  // permanent public url. New attachments are stored as Cloudinary
+  // "authenticated" assets, have `private: true` and NO url: they are only
+  // viewable through short-lived signed URLs issued by the claim evidence endpoint.
+  url?: string;
+  private?: boolean;
+  resourceType?: "image" | "raw" | "video";
+  format?: string;
   key: string;
   fileName: string;
   mimeType: string;
@@ -27,7 +34,10 @@ export interface IGuaranteeClaim extends Document {
 
 const attachmentSchema = new Schema<IClaimAttachment>(
   {
-    url: { type: String, required: true },
+    url: { type: String },
+    private: { type: Boolean, default: false },
+    resourceType: { type: String, enum: ["image", "raw", "video"] },
+    format: { type: String },
     key: { type: String, required: true },
     fileName: { type: String, required: true, maxlength: 200 },
     mimeType: { type: String, required: true },

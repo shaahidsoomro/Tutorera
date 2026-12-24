@@ -118,6 +118,71 @@ export const getTutorReviews = async (req: AuthRequest, res: Response): Promise<
   });
 };
 
+const MODERATION_LABELS: Record<string, string> = {
+  pending: "Pending moderation",
+  approved: "Approved",
+  rejected: "Rejected by moderation",
+};
+
+// @desc    The authenticated tutor's own reviews with their moderation status
+// @route   GET /api/reviews/mine
+// @access  Private (tutor)
+// Pending/rejected reviews are visible HERE ONLY; the public list and the public
+// rating still count approved + legacy (status unset) reviews exclusively.
+// Admin moderationNote / moderationHistory / moderatedBy are internal and never
+// returned: a rejected review only carries the generic label "Rejected by moderation".
+// Reviewer identity follows the public rules: learners are anonymised as "Learner".
+export const getMyReviews = async (req: AuthRequest, res: Response): Promise<void> => {
+  const pageNum = Math.max(1, parseInt(req.query.page as string) || 1);
+  const limitNum = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 10));
+  const filter: Record<string, unknown> = { tutor: req.user?._id };
+  const status = req.query.status;
+  if (typeof status === "string" && status) {
+    if (!["pending", "approved", "rejected"].includes(status)) {
+      res.status(400).json({ success: false, message: "status must be pending, approved or rejected." });
+      return;
+    }
+    // Legacy reviews (no status) count as approved.
+    filter.moderationStatus = status === "approved" ? { $in: ["approved", null] } : status;
+  }
+
+  const total = await Review.countDocuments(filter);
+  const reviews = await Review.find(filter)
+    .populate("student", "name avatar")
+    .sort("-createdAt")
+    .skip((pageNum - 1) * limitNum)
+    .limit(limitNum)
+    .lean();
+
+  const mine = reviews.map((r: any) => {
+    const moderationStatus = r.moderationStatus ?? "approved";
+    const reviewer = r.raterType === "learner"
+      ? { name: "Learner" }
+      : { name: r.student?.name, avatar: r.student?.avatar };
+    return {
+      _id: r._id,
+      booking: r.booking,
+      rating: r.rating,
+      comment: r.comment,
+      raterType: r.raterType,
+      reviewer,
+      tutorResponse: r.tutorResponse,
+      tutorRespondedAt: r.tutorRespondedAt,
+      createdAt: r.createdAt,
+      moderationStatus,
+      moderationLabel: MODERATION_LABELS[moderationStatus],
+      countsTowardPublicRating: moderationStatus === "approved",
+    };
+  });
+
+  res.status(200).json({
+    success: true,
+    total,
+    reviews: mine,
+    pagination: { total, page: pageNum, pages: Math.ceil(total / limitNum), limit: limitNum },
+  });
+};
+
 // @desc    List completed bookings the current student has not yet reviewed
 // @route   GET /api/reviews/pending
 // @access  Private (student)
