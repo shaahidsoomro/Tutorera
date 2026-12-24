@@ -32,9 +32,9 @@ export interface AgentResult {
 export interface AgentCapability {
   name: string;
   description: string;
-  permission?: string;
-  mutability?: "read-only";
-  dataSensitivity?: "aggregate" | "operational";
+  permission: string;
+  mutability: "read-only";
+  dataSensitivity: "aggregate" | "operational";
 }
 
 export interface AgentDefinition {

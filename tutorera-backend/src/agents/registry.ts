@@ -1,6 +1,7 @@
 import { AgentDefinition } from "./types";
 
-export const AGENT_REGISTRY: AgentDefinition[] = [
+type RawAgentDefinition = Omit<AgentDefinition, "capabilities"> & { capabilities: Array<{ name: string; description: string }> };
+const rawAgents: RawAgentDefinition[] = [
   {
     id: "tutor-operations",
     name: "Tutor Operations Agent",
@@ -60,6 +61,17 @@ export const AGENT_REGISTRY: AgentDefinition[] = [
     status: "active",
   },
 ];
+
+const operationalCapabilities = new Set(["profile_completeness", "onboarding_bottlenecks", "anomalies", "awaiting_match", "unmatched_requests", "data_quality", "role_anomalies", "risk_indicators"]);
+export const AGENT_REGISTRY: AgentDefinition[] = rawAgents.map((agent) => ({
+  ...agent,
+  capabilities: agent.capabilities.map((capability) => ({
+    ...capability,
+    permission: "agent.manage",
+    mutability: "read-only" as const,
+    dataSensitivity: operationalCapabilities.has(capability.name) ? "operational" as const : "aggregate" as const,
+  })),
+}));
 
 export function getAgentById(id: string): AgentDefinition | undefined {
   return AGENT_REGISTRY.find((a) => a.id === id);

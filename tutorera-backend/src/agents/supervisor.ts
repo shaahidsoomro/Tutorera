@@ -10,6 +10,17 @@ const AGENT_TIMEOUT_MS = 15_000;
 
 type AgentRunner = (task: AgentTask) => Promise<AgentResult>;
 
+function validateEvidence(result: AgentResult): string[] {
+  const errors: string[] = [];
+  if (!Array.isArray(result.evidence)) return ["Evidence must be an array."];
+  result.evidence.forEach((item, index) => {
+    if (!item.sourceType || !item.resourceId || !item.queryScope || !item.retrievedAt || !item.dataFreshness) {
+      errors.push(`Evidence item ${index + 1} is incomplete.`);
+    }
+  });
+  return errors;
+}
+
 const RUNNERS: Record<string, AgentRunner> = {
   "tutor-operations": runTutorOperationsAgent,
   "student-operations": runStudentOperationsAgent,
@@ -76,7 +87,12 @@ export async function executeSupervisor(
   );
 
   const agentResults: AgentResult[] = settled.map((result, i) => {
-    if (result.status === "fulfilled") return result.value;
+    if (result.status === "fulfilled") {
+      const evidenceErrors = validateEvidence(result.value);
+      if (evidenceErrors.length === 0) return result.value;
+      warnings.push(`Agent ${result.value.agentId} returned invalid evidence.`);
+      return { ...result.value, status: "partial", confidence: "low", warnings: [...result.value.warnings, ...evidenceErrors] };
+    }
     const msg = result.reason instanceof Error ? result.reason.message : String(result.reason);
     warnings.push(`Agent ${tasks[i].agentId} failed: ${msg}`);
     return {
