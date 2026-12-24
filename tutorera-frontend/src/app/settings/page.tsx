@@ -12,7 +12,7 @@ import { useAppGuard } from "@/hooks/useAppGuard";
 const C = UI_COLORS;
 
 export default function SettingsPage() {
-  const { user, loading } = useAuth();
+  const { user, loading, changePassword } = useAuth();
   const guardStatus = useAppGuard();
   const router = useRouter(); 
   const [saving, setSaving] = useState(false);
@@ -131,7 +131,7 @@ export default function SettingsPage() {
     if (passwords.newPass.length < 6) { setError("Password must be at least 6 characters."); return; }
     setSaving(true); setError(""); setSuccess("");
     try {
-      await api.patch("/auth/change-password", { currentPassword: passwords.current, newPassword: passwords.newPass });
+      await changePassword(passwords.current, passwords.newPass);
       setSuccess("Password changed successfully!");
       setPasswords({ current: "", newPass: "", confirm: "" });
       setTimeout(() => setSuccess(""), 3000);

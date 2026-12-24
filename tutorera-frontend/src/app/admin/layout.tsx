@@ -132,6 +132,7 @@ const navSections: NavSection[] = [
     items: [
       { href: "/admin/safety-cases",       label: "Safety Cases",       icon: <ShieldAlert size={17} />,     badge: "Cases",              permission: "safety.read" },
       { href: "/admin/disputes",           label: "Disputes",           icon: <AlertTriangle size={17} />,   badge: "Action",             permission: "claims.read" },
+      { href: "/admin/billing-disputes",   label: "Billing Disputes",   icon: <Scale size={17} />,           badge: "SLA",                permission: "claims.read" },
       { href: "/admin/guarantee-claims",   label: "Guarantee Claims",   icon: <Shield size={17} />,          permission: "claims.read" },
       { href: "/admin/agreements",         label: "Legal Agreements",   icon: <Scale size={17} />,           permission: "safety.read" },
     ],
