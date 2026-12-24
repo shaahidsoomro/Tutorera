@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(cd \"C:\\\\Users\\\\NextGen Computers\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\s\\\\688866249598\\\\scratchpad\\\\suite-main\"; cmd /c rmdir \"$PWD\\\\tutorera-backend\\\\node_modules\"; Test-Path e:\\\\Tutorera-for-Mentisera\\\\tutorera-backend\\\\node_modules\\\\jest; git status --short; git diff --stat)",
+      "Bash(pkill -f mongod-x64)",
+      "Bash(taskkill //F //IM mongod-x64-win32-8.2.6.exe)",
+      "Bash(npm audit *)",
+      "PowerShell(Get-CimInstance Win32_Process | ? { $_.CommandLine -match 'money-m3m6' -and $_.CommandLine -match 'jest' } | select ProcessId,CreationDate | ft; Get-Process mongod -ErrorAction SilentlyContinue | measure | % Count)",
+      "Bash(grep -vE \"^\\\\s*$\")",
+      "Bash(cd \"/c/Users/NextGen Computers/AppData/Local/Temp/claude/s/688866249598/scratchpad/deps-mongoose/cloudflare/backend\" && cat scripts/build-native.mjs; file scripts/build-native.mjs; grep -n \"client-s3\\\\|alias\" scripts/*.mjs ../../tutorera-backend/wrangler.toml | head)",
+      "Read(//e/tutorera-backend/**)",
+      "PowerShell(Get-PSDrive C,E | Select Name,@{n='FreeGB';e={[math]::Round\\($_.Free/1GB,2\\)}}; git -C \"e:\\\\Tutorera-for-Mentisera\" fetch origin 2>&1 | Select -Last 3; git -C \"e:\\\\Tutorera-for-Mentisera\" worktree list)",
+      "Bash(cmd //c mklink //J \"node_modules\" \"e:\\\\\\\\Tutorera-for-Mentisera\\\\\\\\cloudflare\\\\\\\\backend\\\\\\\\node_modules\")",
+      "Bash(node --import tsx --test test/*.test.ts)",
+      "PowerShell($wt=\"C:\\\\Users\\\\NextGen Computers\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\s\\\\688866249598\\\\scratchpad\\\\ratings-route\"; Test-Path \"$wt\\\\tutorera-backend\\\\node_modules\"; git -C \"e:\\\\Tutorera-for-Mentisera\" worktree remove $wt 2>&1; Test-Path e:\\\\Tutorera-for-Mentisera\\\\tutorera-backend\\\\node_modules)",
+      "Bash(cmd //c mklink //J node_modules \"e:\\\\\\\\Tutorera-for-Mentisera\\\\\\\\cloudflare\\\\\\\\backend\\\\\\\\node_modules\")",
+      "Bash(cmd //c rmdir node_modules)"
+    ]
+  }
+}

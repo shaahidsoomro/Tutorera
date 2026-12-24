@@ -5,6 +5,7 @@
 import { Types } from "mongoose";
 import Booking from "../models/Booking.model";
 import StudentRating from "../models/StudentRating.model";
+import { PUBLIC_FEEDBACK_FILTER } from "./feedbackModeration.service";
 
 export interface StudentReputationSummary {
   totalBookings: number;
@@ -22,7 +23,7 @@ export async function getStudentReputation(studentUserId: Types.ObjectId | strin
 
   const [bookings, ratings] = await Promise.all([
     Booking.find({ student: sid }).select("status cancelReason paymentStatus").lean(),
-    StudentRating.find({ student: sid }).select("rating").lean(),
+    StudentRating.find({ student: sid, ...PUBLIC_FEEDBACK_FILTER }).select("rating").lean(),
   ]);
 
   const totalBookings = bookings.length;

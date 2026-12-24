@@ -2,10 +2,12 @@ import { Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import User from "../models/User.model";
 import { AuthRequest, UserRole } from "../types";
+import { isSessionRevoked } from "../utils/session";
 
 interface JwtPayload {
   id: string;
   role: UserRole;
+  iatMs?: number;
 }
 
 // Age review is mandatory for students whose date of birth is unknown or
@@ -57,7 +59,7 @@ export const protect = async (
       return;
     }
 
-    if (user.sessionInvalidBefore && decoded.iat * 1000 < user.sessionInvalidBefore.getTime()) {
+    if (isSessionRevoked(decoded, user.sessionInvalidBefore)) {
       res.status(401).json({ success: false, message: "Session expired. Please log in again." });
       return;
     }
@@ -127,7 +129,7 @@ export const optionalAuth = async (
     // Optional authentication is only advisory. A pending role or a minor
     // awaiting adult supervision must not become an authenticated actor
     // through a public endpoint that uses optionalAuth instead of protect.
-    const sessionValid = !user?.sessionInvalidBefore || decoded.iat * 1000 >= user.sessionInvalidBefore.getTime();
+    const sessionValid = !isSessionRevoked(decoded, user?.sessionInvalidBefore);
     if (user?.isActive && sessionValid && user.role !== "pending" && !needsLegacyAgeReview(user) &&
         !(user.role === "student" && user.isMinor && !user.parentConsentVerified)) {
       req.user = user;

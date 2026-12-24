@@ -6,6 +6,7 @@ import Notification from "../models/Notification.model";
 import Conversation from "../models/Conversation.model";
 import { isConversationStudentEligible, isRealtimeStudentAllowed } from "../services/chatAccess.service";
 import User from "../models/User.model";
+import { isSessionRevoked } from "./session";
 
 interface ConnectedUsers {
   [userId: string]: string; // userId -> socketId
@@ -32,12 +33,12 @@ export const initSocket = (httpServer: HttpServer, options?: { pollingOnly?: boo
     if (!token) return next(new Error("Authentication required"));
 
     try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as { id: string; iat: number };
+      const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as { id: string; iat: number; iatMs?: number };
 
       const user = await User.findById(decoded.id).select("isActive role isMinor parentConsentVerified dateOfBirth sessionInvalidBefore");
       if (!user) return next(new Error("User no longer exists"));
       if (!user.isActive) return next(new Error("Account is deactivated"));
-      if (user.sessionInvalidBefore && decoded.iat * 1000 < user.sessionInvalidBefore.getTime()) {
+      if (isSessionRevoked(decoded, user.sessionInvalidBefore)) {
         return next(new Error("Session expired. Please log in again."));
       }
       if (user.role === "pending") return next(new Error("Account role selection is required"));

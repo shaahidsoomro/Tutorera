@@ -27,6 +27,7 @@ import { logAudit } from "../utils/logAudit";
 import ScheduledJobLease from "../models/ScheduledJobLease.model";
 import ScheduledJobRun from "../models/ScheduledJobRun.model";
 import { JOB_SCHEDULES } from "../config/scheduledJobs";
+import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
 
 // ─── 1. Control Tower Operational Pulse & Action Triage ───────────────────────
 
@@ -45,6 +46,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     failedPayments,
     openSafetyCases,
     disputedBookings,
+    staleCheckoutHolds,
     atRiskItems,
   ] = await Promise.all([
     Request.countDocuments({
@@ -68,6 +70,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     Booking.countDocuments({ paymentStatus: "failed" }),
     SafetyCase.countDocuments({ status: { $in: ["open", "under_investigation"] } }),
     Booking.countDocuments({ paymentStatus: "disputed" }),
+    countStaleCheckoutHolds(now),
     AtRiskRequestService.getAtRiskRequests(15, _req.app.get("io")),
   ]);
 
@@ -146,6 +149,18 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     });
   }
 
+  if (staleCheckoutHolds > 0) {
+    urgentActions.push({
+      id: "stale-checkout-holds",
+      type: "finance",
+      severity: "high",
+      title: `${staleCheckoutHolds} checkout hold${staleCheckoutHolds !== 1 ? "s" : ""} past expiry awaiting review`,
+      detail: "Held checkouts are never auto-released; check payment evidence before resolving.",
+      link: "/admin/reconciliation",
+      actionLabel: "Review Holds",
+    });
+  }
+
   res.json({
     success: true,
     pulse: {
@@ -158,6 +173,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
       failedPayments,
       openSafetyCases,
       disputedBookings,
+      staleCheckoutHolds,
     },
     urgentActions,
     atRiskPreview: atRiskItems.slice(0, 5),
@@ -558,6 +574,11 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
     return;
   }
 
+  if (safetyCase.caseType === "billing_dispute") {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
+    return;
+  }
+
   // T5: Prevent re-resolving an already closed safety case
   if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
     res.status(409).json({
@@ -748,6 +769,11 @@ export const updateSafetyCaseStatus = async (req: AuthRequest, res: Response): P
     return;
   }
 
+  if (safetyCase.caseType === "billing_dispute" && ["action_taken", "dismissed"].includes(status)) {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
+    return;
+  }
+
   if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
     res.status(409).json({
       success: false,
@@ -779,6 +805,11 @@ export const dismissSafetyCase = async (req: AuthRequest, res: Response): Promis
   const safetyCase = await SafetyCase.findById(id);
   if (!safetyCase) {
     res.status(404).json({ success: false, message: "Safety case not found" });
+    return;
+  }
+
+  if (safetyCase.caseType === "billing_dispute") {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
     return;
   }
 
@@ -868,7 +899,21 @@ export const getFeeConfig = async (_req: AuthRequest, res: Response): Promise<vo
 };
 
 export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { countryCode = "GLOBAL", currency = "USD", studentFeePercent, tutorFeePercent, minimumFee, maximumFee, taxPercent, gatewayFeePercent, gatewayFixedFee, notes } = req.body;
+  const { studentFeePercent, tutorFeePercent, minimumFee, maximumFee, taxPercent, gatewayFeePercent, gatewayFixedFee, notes } = req.body;
+
+  // Resolve the market being edited. The admin fee page does not send
+  // countryCode/currency; it edits the config that getFeeConfig displays (the
+  // most recently updated active one), so default to that market instead of a
+  // fixed GLOBAL/USD, which would create a second active config in the wrong
+  // currency next to it. Explicit values always win.
+  const requestedCountry = typeof req.body.countryCode === "string" && req.body.countryCode.trim() ? req.body.countryCode.trim() : undefined;
+  const requestedCurrency = typeof req.body.currency === "string" && req.body.currency.trim() ? req.body.currency.trim().toUpperCase() : undefined;
+  const baseFilter: Record<string, unknown> = { isActive: true };
+  if (requestedCountry) baseFilter.countryCode = requestedCountry;
+  if (requestedCurrency) baseFilter.currency = requestedCurrency;
+  const base = await FeeConfig.findOne(baseFilter).sort("-updatedAt").lean();
+  const countryCode = requestedCountry ?? base?.countryCode ?? "GLOBAL";
+  const currency = requestedCurrency ?? base?.currency ?? "USD";
 
   // Build the update object from only the fields the caller provided, so
   // missing fields keep their existing values instead of resetting to
@@ -934,9 +979,8 @@ export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<
   // maximumFee must be >= minimumFee when both are provided; when only one
   // is provided, compare against the existing active config for this market.
   if (minimumFee !== undefined || maximumFee !== undefined) {
-    const existing = await FeeConfig.findOne({ countryCode, currency, isActive: true }).lean<{ minimumFee?: number; maximumFee?: number }>();
-    const effMin = minimumFee !== undefined ? (values.minimumFee as number) : existing?.minimumFee ?? 0;
-    const effMax = maximumFee !== undefined ? (values.maximumFee as number) : existing?.maximumFee ?? 5000;
+    const effMin = minimumFee !== undefined ? (values.minimumFee as number) : base?.minimumFee ?? 0;
+    const effMax = maximumFee !== undefined ? (values.maximumFee as number) : base?.maximumFee ?? 5000;
     if (effMax < effMin) {
       res.status(400).json({ success: false, message: "maximumFee must be greater than or equal to minimumFee." });
       return;
@@ -961,6 +1005,19 @@ export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<
         version: nextVersion,
         countryCode,
         currency,
+        // Carry forward every rate the caller did not send, so a partial save
+        // never resets them to schema defaults.
+        ...(base && base.countryCode === countryCode && base.currency === currency
+          ? {
+              studentFeePercent: base.studentFeePercent,
+              tutorFeePercent: base.tutorFeePercent,
+              minimumFee: base.minimumFee,
+              maximumFee: base.maximumFee,
+              taxPercent: base.taxPercent,
+              gatewayFeePercent: base.gatewayFeePercent,
+              gatewayFixedFee: base.gatewayFixedFee,
+            }
+          : {}),
         ...values,
         notes: notes || "Updated via Admin Console",
         isActive: true,
@@ -1181,6 +1238,14 @@ export const promoteUser = async (req: AuthRequest, res: Response): Promise<void
   // Prevent self-demotion
   if (target._id.toString() === req.user?._id?.toString() && role && role !== "admin") {
     res.status(400).json({ success: false, message: "You cannot demote your own super_admin account." });
+    return;
+  }
+
+  // There is no implicit admin role: promoting to admin must name one (or the
+  // target must already hold one), otherwise the account would be an admin
+  // with no defined scope.
+  if (role === "admin" && !adminRole && !target.adminRole) {
+    res.status(400).json({ success: false, message: "adminRole is required when promoting a user to admin." });
     return;
   }
 

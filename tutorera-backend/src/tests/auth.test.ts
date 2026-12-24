@@ -53,9 +53,9 @@ describe("FE/BE-01: logout session invalidation", () => {
     await agent.get("/api/v1/auth/me").expect(401);
   });
 
-  // logout() records sessionInvalidBefore, and protect() rejects any token
-  // issued before that instant, so a bearer token saved before logout must
-  // no longer authenticate. (Previously a documented known gap, FE/BE-01.)
+  // A bearer token issued before logout must stop working: logout() sets
+  // User.sessionInvalidBefore, which protect() compares against the token issue
+  // time (millisecond-accurate `iatMs`, so same-second tokens are handled).
   it("a bearer token issued before logout is rejected after logout", async () => {
     const { agent, token } = await registerAndLoginAgent();
 

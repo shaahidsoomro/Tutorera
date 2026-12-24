@@ -11,6 +11,7 @@ import {
   toggleUserStatus,
   getAllBookings,
   updatePaymentStatus,
+  reviewPaymentConfirmation,
   verifyExternalPayout,
   getAllContacts,
   updateContactStatus,
@@ -41,8 +42,8 @@ import {
   voidExternalRefundEvidence,
 } from "../controllers/refundRequest.controller";
 import { getAllReferrals, getReferralConfigAdmin, updateReferralConfigAdmin, exportReferralsAdmin, flagReferralFraud } from "../controllers/referral.controller";
-import { getAllStudentRatings, getStudentRatings } from "../controllers/studentRating.controller";
-import { getTutorRatingsForAdmin } from "../controllers/review.controller";
+import { getAllStudentRatings, getStudentRatings, moderateStudentRating } from "../controllers/studentRating.controller";
+import { getAllTutorRatings, getTutorRatingsForAdmin, moderateTutorReview } from "../controllers/review.controller";
 import { listApprovals, reviewApproval, submitApproval } from "../controllers/adminApproval.controller";
 import TutorProfile from "../models/TutorProfile.model";
 import { protect, authorize } from "../middlewares/auth.middleware";
@@ -50,7 +51,7 @@ import { requirePermission } from "../middlewares/rbac.middleware";
 import { enforceCountryScope } from "../middlewares/countryScope.middleware";
 import { validate as validateGuarantee, updateClaimStatusSchema } from "../validators/guarantee.validator";
 import { validate as validateBooking } from "../validators/booking.validator";
-import { updateAdminPaymentSchema } from "../validators/adminFinance.validator";
+import { updateAdminPaymentSchema, reviewPaymentConfirmationSchema } from "../validators/adminFinance.validator";
 import { getMarketplaceAnalytics, getMarketplaceOfferDetail, listMarketplaceOffers, listMarketplaceRequests } from "../controllers/marketplaceAdmin.controller";
 import { getRequestModerationHistory, moderateRequest } from "../controllers/requestModeration.controller";
 import { enforceAccountAction, getAccountEnforcementHistory } from "../controllers/accountModeration.controller";
@@ -84,6 +85,7 @@ import {
   getTutor360,
   getGlobalAnalytics,
 } from "../controllers/adminControlTower.controller";
+import { listBillingDisputes, getBillingDisputeAdmin, adminOpenBillingDispute, resolveBillingDisputeAdmin, reopenBillingDisputeAdmin, reviewBillingDisputeAppeal } from "../controllers/billingDispute.controller";
 import taxConfigRoutes from "./admin/taxConfig.routes";
 import exchangeRateAdminRoutes from "./admin/exchangeRate.routes";
 import geographyAdminRoutes from "./admin/geography.routes";
@@ -143,6 +145,14 @@ router.post("/safety/cases/:id/dismiss", requirePermission("safety.resolve"), di
 
 // Disputed Bookings (finance triage)
 router.get("/disputes", requirePermission("claims.read"), getDisputedBookings);
+
+// Billing dispute policy (evidence gate, payout hold, outcomes, appeal)
+router.get("/billing-disputes", requirePermission("claims.read"), listBillingDisputes);
+router.post("/billing-disputes", requirePermission("claims.manage"), adminOpenBillingDispute);
+router.get("/billing-disputes/:id", requirePermission("claims.read"), getBillingDisputeAdmin);
+router.post("/billing-disputes/:id/resolve", requirePermission("claims.manage"), resolveBillingDisputeAdmin);
+router.post("/billing-disputes/:id/reopen", requirePermission("claims.manage"), reopenBillingDisputeAdmin);
+router.post("/billing-disputes/:id/appeal-review", requirePermission("claims.manage"), reviewBillingDisputeAppeal);
 
 // Global Analytics
 router.get("/global-analytics", requirePermission("analytics.read"), getGlobalAnalytics);
@@ -230,6 +240,7 @@ router.get("/users", requirePermission("users.read"), getAllUsers);
 router.patch("/users/:id/status", requirePermission("users.manage"), toggleUserStatus);
 router.get("/bookings", requirePermission("bookings.read"), getAllBookings);
 router.patch("/bookings/:id/payment", validateBooking(updateAdminPaymentSchema), updatePaymentStatus);
+router.post("/bookings/:id/payment/confirmation/review", requirePermission("payment.manage"), validateBooking(reviewPaymentConfirmationSchema), reviewPaymentConfirmation);
 router.post("/bookings/:id/payout/verify", requirePermission("payout.process"), verifyExternalPayout);
 router.get("/contacts", requirePermission("student.read"), getAllContacts);
 router.patch("/contacts/:id", requirePermission("student.read"), updateContactStatus);
@@ -247,12 +258,16 @@ router.get("/referrals/export", requirePermission("growth.read"), exportReferral
 router.patch("/referrals/:id/fraud", requirePermission("growth.manage"), flagReferralFraud);
 router.get("/referral-config", requirePermission("growth.manage"), getReferralConfigAdmin);
 router.put("/referral-config", requirePermission("growth.manage"), updateReferralConfigAdmin);
-router.get("/tutor-ratings", requirePermission("tutor.read"), getTutorRatingsForAdmin);
+router.get("/tutor-ratings", requirePermission("tutor.read"), getAllTutorRatings);
+router.get("/tutor-ratings/:tutorId", requirePermission("tutor.read"), getTutorRatingsForAdmin);
 router.get("/approvals", requirePermission("system.monitor"), listApprovals);
 router.post("/approvals", requirePermission("system.monitor"), submitApproval);
 // Reviewing an approval is a governance mutation. Read-only monitoring roles
 // may inspect and submit requests, but cannot authorize the requested action.
 router.post("/approvals/:id/review", requirePermission("roles.manage"), reviewApproval);
+// Feedback moderation reuses tutor.quality_manage (tutor_operations / super_admin).
+router.patch("/tutor-ratings/:id/moderate", requirePermission("tutor.quality_manage"), moderateTutorReview);
+router.patch("/student-ratings/:id/moderate", requirePermission("tutor.quality_manage"), moderateStudentRating);
 router.get("/student-ratings", requirePermission("student.read"), getAllStudentRatings);
 router.get("/student-ratings/:studentId", requirePermission("student.read"), getStudentRatings);
 
