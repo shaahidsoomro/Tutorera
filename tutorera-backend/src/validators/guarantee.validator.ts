@@ -5,6 +5,7 @@ export const submitClaimSchema = z.object({
     bookingId: z.string().min(1, "Booking ID is required"),
     reason: z.string().min(3, "Reason is required").max(200, "Reason must be under 200 characters"),
     details: z.string().max(1000, "Details must be under 1000 characters").optional(),
+    evidence: z.object({ statement: z.string().max(1000, "Statement must be under 1000 characters").optional() }).optional(),
     });
 
 export const updateClaimStatusSchema = z.object({

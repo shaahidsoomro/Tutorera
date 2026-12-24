@@ -3,6 +3,9 @@ import { AuthRequest } from "../types";
 import Review from "../models/Review.model";
 import TutorProfile from "../models/TutorProfile.model";
 import Booking from "../models/Booking.model";
+import AuditLog from "../models/AuditLog.model";
+import Request from "../models/Request.model";
+import { PUBLIC_FEEDBACK_FILTER, recomputeTutorRating, moderateFeedback } from "../services/feedbackModeration.service";
 
 // @desc    Create review
 // @route   POST /api/reviews/:tutorId
@@ -12,15 +15,29 @@ export const createReview = async (req: AuthRequest, res: Response): Promise<voi
   const tutorId = Array.isArray(req.params.tutorId) ? req.params.tutorId[0] : req.params.tutorId;
   const studentId = req.user?._id;
 
-  // Verify booking exists and is completed
+  // Verify booking exists and is completed. The student-side rater is the
+  // parent (request owner) or, on a parent-posted request, the linked learner.
+  // Only one student-side rating exists per booking: the first one wins.
   const booking = await Booking.findOne({
     _id: bookingId,
-    student: studentId,
     tutor: tutorId,
     status: "completed",
   });
+  let raterType: "student" | "parent" | "learner" | undefined;
+  if (booking) {
+    const uid = String(studentId);
+    if (booking.parent) {
+      if (String(booking.parent) === uid) raterType = "parent";
+    } else if (String(booking.student) === uid) {
+      raterType = "student";
+    }
+    if (!raterType && booking.request) {
+      const linked = await Request.findById(booking.request).select("learner").lean();
+      if (linked?.learner && String(linked.learner) === uid) raterType = "learner";
+    }
+  }
 
-  if (!booking) {
+  if (!booking || !raterType) {
     res.status(400).json({ success: false, message: "No completed booking found for this tutor" });
     return;
   }
@@ -32,29 +49,34 @@ export const createReview = async (req: AuthRequest, res: Response): Promise<voi
     return;
   }
 
+  const other = await Review.exists({ booking: bookingId });
+  if (other) {
+    res.status(409).json({ success: false, message: "A rating has already been submitted for this session." });
+    return;
+  }
+
   // Create review
-  const review = await Review.create({
-    tutor: tutorId,
-    student: studentId,
-    booking: bookingId,
-    rating,
-    comment,
-  });
-
-  // Update tutor average rating
-  const allReviews = await Review.find({ tutor: tutorId });
-  const avgRating = allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length;
-
-  await TutorProfile.findOneAndUpdate(
-    { user: tutorId },
-    {
-      averageRating: Math.round(avgRating * 10) / 10,
-      totalReviews: allReviews.length,
+  let review;
+  try {
+    review = await Review.create({
+      tutor: tutorId,
+      student: studentId,
+      booking: bookingId,
+      rating,
+      comment,
+      raterType,
+    });
+  } catch (err: any) {
+    if (err?.code === 11000) {
+      res.status(409).json({ success: false, message: "A rating has already been submitted for this session." });
+      return;
     }
-  );
-  syncTutorBadges(tutorId as string).catch(() => {});
+    throw err;
+  }
 
-  res.status(201).json({ success: true, message: "Review submitted successfully", review });
+  // New feedback starts "pending": it feeds the public rating only after an
+  // admin approves it (moderateTutorReview), so nothing to recompute here.
+  res.status(201).json({ success: true, message: "Review submitted for admin review", review });
 };
 
 // @desc    Get reviews for a tutor
@@ -66,18 +88,27 @@ export const getTutorReviews = async (req: AuthRequest, res: Response): Promise<
   const limitNum = Math.min(50, Math.max(1, parseInt(limit as string) || 10));
   const skip = (pageNum - 1) * limitNum;
 
-  const total = await Review.countDocuments({ tutor: req.params.tutorId });
+  const total = await Review.countDocuments({ tutor: req.params.tutorId, ...PUBLIC_FEEDBACK_FILTER });
 
-  const reviews = await Review.find({ tutor: req.params.tutorId })
+  const reviews = await Review.find({ tutor: req.params.tutorId, ...PUBLIC_FEEDBACK_FILTER })
     .populate("student", "name avatar")
     .sort("-createdAt")
     .skip(skip)
     .limit(limitNum);
 
+  // A learner may be a minor: never expose their name/avatar/id publicly.
+  // Parent and student reviews keep the existing display (name + avatar).
+  const publicReviews = reviews.map((r) => {
+    if (r.raterType !== "learner") return r;
+    const o: any = r.toObject();
+    o.student = { name: "Learner" };
+    return o;
+  });
+
   res.status(200).json({
     success: true,
     total,
-    reviews,
+    reviews: publicReviews,
     pagination: {
       total,
       page: pageNum,
@@ -97,8 +128,16 @@ export const getPendingReviews = async (req: AuthRequest, res: Response): Promis
     return;
   }
 
+  // A learner sees bookings of requests that name them as the learner.
+  const learnerRequestIds = req.user.role === "student"
+    ? (await Request.find({ learner: studentId }).select("_id").lean()).map((r) => r._id)
+    : [];
   const completedBookings = await Booking.find({
-    ...(req.user.role === "parent" ? { parent: studentId } : { student: studentId }),
+    ...(req.user.role === "parent"
+      ? { parent: studentId }
+      : learnerRequestIds.length
+        ? { $or: [{ student: studentId }, { request: { $in: learnerRequestIds } }] }
+        : { student: studentId }),
     status: "completed",
   })
     .populate("tutor", "name avatar _id")
@@ -115,7 +154,6 @@ export const getPendingReviews = async (req: AuthRequest, res: Response): Promis
   const bookingIds = completedBookings.map((b) => b._id);
   const existingReviews = await Review.find({
     booking: { $in: bookingIds },
-    student: studentId,
   }).select("booking").lean();
 
   const reviewedBookingIds = new Set(existingReviews.map((r) => r.booking.toString()));
@@ -182,6 +220,31 @@ export async function syncTutorBadges(tutorUserId: string) {
     }
   );
 }
+
+// @desc    Admin approves/rejects/reverses moderation of a student->tutor review
+// @route   PATCH /api/admin/tutor-ratings/:id/moderate
+// @access  Private (admin, tutor.quality_manage)
+export const moderateTutorReview = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { decision, note } = req.body || {};
+  const result = await moderateFeedback(Review, req.params.id as string, decision, note, req.user?._id);
+  if (!result.ok) {
+    res.status(result.code).json({ success: false, message: result.message });
+    return;
+  }
+  const updated = result.doc;
+  // Any status change can add or remove the review from the public aggregate.
+  await recomputeTutorRating(updated.tutor);
+  syncTutorBadges(updated.tutor.toString()).catch(() => {});
+  await AuditLog.create({
+    action: `tutor_review_${decision}`,
+    actor: req.user?.name || "Admin",
+    actorId: req.user?._id?.toString(),
+    entity: "Review",
+    targetId: updated.id,
+    metadata: { tutor: updated.tutor.toString(), booking: updated.booking.toString(), previousStatus: result.previous, note },
+  });
+  res.status(200).json({ success: true, review: updated });
+};
 
 // @desc    Get all tutor ratings (admin only)
 // @route   GET /api/admin/tutor-ratings

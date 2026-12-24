@@ -9,7 +9,7 @@ router.post("/student-ratings", protect, authorize("tutor"), rateStudent);
 router.get("/pending", protect, getPendingReviews);
 
 router.get("/:tutorId", getTutorReviews);
-router.post("/:tutorId", protect, authorize("student"), createReview);
+router.post("/:tutorId", protect, authorize("student", "parent"), createReview);
 router.patch("/:tutorId/:reviewId/respond", protect, authorize("tutor"), respondToReview);
 
 export default router;
