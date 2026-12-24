@@ -1,5 +1,7 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 
+type ModerationState = "pending" | "approved" | "rejected";
+
 export interface IStudentRating extends Document {
   student: Types.ObjectId;
   tutor: Types.ObjectId;
@@ -10,6 +12,7 @@ export interface IStudentRating extends Document {
   moderatedBy?: Types.ObjectId;
   moderatedAt?: Date;
   moderationNote?: string;
+  moderationHistory?: { previousStatus: ModerationState; newStatus: ModerationState; by?: Types.ObjectId; at: Date; note?: string }[];
   createdAt: Date;
 }
 
@@ -26,6 +29,14 @@ const studentRatingSchema = new Schema<IStudentRating>(
     moderatedBy: { type: Schema.Types.ObjectId, ref: "User" },
     moderatedAt: { type: Date },
     moderationNote: { type: String, trim: true, maxlength: 500 },
+    moderationHistory: [{
+      _id: false,
+      previousStatus: { type: String, enum: ["pending", "approved", "rejected"], required: true },
+      newStatus: { type: String, enum: ["pending", "approved", "rejected"], required: true },
+      by: { type: Schema.Types.ObjectId, ref: "User" },
+      at: { type: Date, default: Date.now },
+      note: { type: String, trim: true, maxlength: 500 },
+    }],
   },
   { timestamps: true }
 );

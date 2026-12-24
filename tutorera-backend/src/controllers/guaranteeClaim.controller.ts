@@ -4,6 +4,9 @@ import { AuthRequest } from "../types";
 import GuaranteeClaim from "../models/GuaranteeClaim.model";
 import Booking from "../models/Booking.model";
 import Review from "../models/Review.model";
+import { readFileSync, unlinkSync } from "fs";
+import { verifyFileSignature } from "../middlewares/upload.middleware";
+import { uploadToCloudinary } from "../utils/uploadToCloudinary";
 import User from "../models/User.model";
 import sendEmail from "../utils/sendEmail";
 import { renderTransactionalEmail } from "../utils/emailBrand";
@@ -11,17 +14,36 @@ import { formatMoney } from "../utils/emailTemplates";
 import { LEGAL_CONFIG } from "../config/legal";
 import { logAudit } from "../utils/logAudit";
 
-// "Complete evidence" has no richer definition in the model (no attachments),
-// so it is the fields the claim already has: a reason and a substantive statement.
+// Evidence rules. New claims carry `evidence { statement, attachments[] }` and
+// are complete only with a statement of >= 20 chars AND at least one attachment.
+// Legacy claims (no `evidence` field) keep the old minimal rule: reason + details >= 20 chars.
 export const MIN_EVIDENCE_DETAILS_LENGTH = 20;
-export const isClaimEvidenceComplete = (claim: { reason?: string; details?: string }): boolean =>
-  Boolean(claim.reason?.trim()) && (claim.details?.trim().length ?? 0) >= MIN_EVIDENCE_DETAILS_LENGTH;
+export const MAX_EVIDENCE_ATTACHMENTS = 5;
+// Same document types/size the existing document upload accepts (no video).
+export const EVIDENCE_MIME_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
+export const MAX_EVIDENCE_BYTES = 8 * 1024 * 1024;
+
+export const isClaimEvidenceComplete = (claim: {
+  reason?: string;
+  details?: string;
+  evidence?: { statement?: string; attachments?: unknown[] } | null;
+}): boolean => {
+  if (!claim.reason?.trim()) return false;
+  if (!claim.evidence) return (claim.details?.trim().length ?? 0) >= MIN_EVIDENCE_DETAILS_LENGTH;
+  return (claim.evidence.statement?.trim().length ?? 0) >= MIN_EVIDENCE_DETAILS_LENGTH
+    && (claim.evidence.attachments?.length ?? 0) >= 1;
+};
+
+// The claimant is the booking's student or the parent linked to the booking
+// (Booking.parent, set from the request owner on parent-posted requests).
+// A learner who is neither is not authorised.
+const claimantFilter = (userId: any) => ({ $or: [{ student: userId }, { parent: userId }] });
 
 // @desc    Submit a first session guarantee claim
 // @route   POST /api/guarantee/claim
 // @access  Private (student)
 export const submitClaim = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { bookingId, reason, details } = req.body;
+  const { bookingId, reason, details, evidence } = req.body;
 
   if (!bookingId || !reason) {
     res.status(400).json({ success: false, message: "Booking ID and reason are required." });
@@ -31,7 +53,7 @@ export const submitClaim = async (req: AuthRequest, res: Response): Promise<void
   // Verify booking exists, belongs to this student, is completed, and is first session
   const booking = await Booking.findOne({
     _id: bookingId,
-    student: req.user?._id,
+    ...claimantFilter(req.user?._id),
     status: "completed",
     isFirstSession: true,
   }).populate("tutor", "name email");
@@ -62,6 +84,7 @@ export const submitClaim = async (req: AuthRequest, res: Response): Promise<void
     tutor: tutor._id,
     reason,
     details: details || "",
+    evidence: { statement: evidence?.statement ?? details ?? "", attachments: [] },
   });
 
   // Hold the tutor payout on this booking while the claim is open so money
@@ -146,6 +169,87 @@ export const submitClaim = async (req: AuthRequest, res: Response): Promise<void
   });
 };
 
+// @desc    Add evidence (attachments / statement addendum) to own open claim. Append-only.
+// @route   POST /api/guarantee/claims/:id/evidence   (multipart, field "evidence", max ${MAX_EVIDENCE_ATTACHMENTS})
+// @access  Private (claim owner: booking student or linked parent)
+export const addClaimEvidence = async (req: AuthRequest, res: Response): Promise<void> => {
+  const files = ((req.files as Express.Multer.File[] | undefined) ?? []);
+  const cleanup = () => files.forEach((f) => { try { unlinkSync(f.path); } catch { /* best effort */ } });
+  const claim = await GuaranteeClaim.findById(req.params.id);
+  const booking = claim ? await Booking.findOne({ _id: claim.booking, ...claimantFilter(req.user?._id) }).select("_id") : null;
+  if (!claim || !booking) {
+    cleanup();
+    res.status(404).json({ success: false, message: "Claim not found." });
+    return;
+  }
+  if (claim.status !== "pending") {
+    cleanup();
+    res.status(409).json({ success: false, message: "Evidence can only be added before the claim is decided." });
+    return;
+  }
+  const statementAddendum = typeof req.body?.statement === "string" ? req.body.statement.trim().slice(0, 1000) : "";
+  if (!files.length && !statementAddendum) {
+    res.status(400).json({ success: false, message: "Provide at least one file or a statement." });
+    return;
+  }
+  const existing = claim.evidence?.attachments?.length ?? 0;
+  if (existing + files.length > MAX_EVIDENCE_ATTACHMENTS) {
+    cleanup();
+    res.status(400).json({ success: false, message: `A claim can have at most ${MAX_EVIDENCE_ATTACHMENTS} attachments.` });
+    return;
+  }
+  const attachments = [];
+  try {
+    for (const file of files) {
+      if (!EVIDENCE_MIME_TYPES.includes(file.mimetype) || file.size > MAX_EVIDENCE_BYTES) {
+        res.status(400).json({ success: false, message: "Evidence must be a PDF, JPEG, PNG or WebP file up to 8MB." });
+        return;
+      }
+      const buffer = readFileSync(file.path);
+      const { valid, detectedType } = await verifyFileSignature(buffer, EVIDENCE_MIME_TYPES);
+      if (!valid) {
+        res.status(400).json({ success: false, message: `File content does not match an allowed type (detected: ${detectedType || "unknown"}).` });
+        return;
+      }
+      const uploaded = await uploadToCloudinary(buffer, "tutorera/guarantee-evidence", "auto");
+      attachments.push({
+        url: uploaded.secure_url,
+        key: uploaded.public_id,
+        fileName: file.originalname.replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 200),
+        mimeType: detectedType as string,
+        sizeBytes: file.size,
+        uploadedAt: new Date(),
+      });
+    }
+  } finally {
+    cleanup();
+  }
+
+  // Append-only and atomic: only while still pending and under the cap.
+  const update: Record<string, unknown> = {};
+  if (attachments.length) update.$push = { "evidence.attachments": { $each: attachments } };
+  const current = claim.evidence?.statement ?? claim.details ?? "";
+  if (statementAddendum) update.$set = { "evidence.statement": `${current}${current ? "\n\n" : ""}[Added ${new Date().toISOString().slice(0, 10)}] ${statementAddendum}` };
+  const updated = await GuaranteeClaim.findOneAndUpdate(
+    { _id: claim._id, status: "pending", $expr: { $lte: [{ $add: [{ $size: { $ifNull: ["$evidence.attachments", []] } }, attachments.length] }, MAX_EVIDENCE_ATTACHMENTS] } },
+    update,
+    { returnDocument: "after" },
+  );
+  if (!updated) {
+    res.status(409).json({ success: false, message: "Claim changed while uploading; reload and retry." });
+    return;
+  }
+  await logAudit({
+    action: "guarantee_claim_evidence_added",
+    actor: req.user?.name || "Student",
+    actorId: req.user?._id?.toString(),
+    entity: "GuaranteeClaim",
+    targetId: claim._id.toString(),
+    metadata: { bookingId: claim.booking.toString(), attachments: attachments.map((a) => ({ key: a.key, fileName: a.fileName, mimeType: a.mimeType, sizeBytes: a.sizeBytes })), statementAdded: Boolean(statementAddendum) },
+  });
+  res.status(200).json({ success: true, claim: updated });
+};
+
 export const getMyClaims = async (req: AuthRequest, res: Response): Promise<void> => {
   const claims = await GuaranteeClaim.find({ student: req.user?._id })
     .populate("booking", "amount studentTotal currency createdAt subject")
@@ -202,14 +306,14 @@ export const updateClaimStatus = async (req: AuthRequest, res: Response): Promis
   // is never gated. Approval does NOT release the payout; it stays held until an
   // admin explicitly releases or reverses it.
   if (status === "approved") {
-    const studentId = (claim.student as { _id?: Types.ObjectId } | null)?._id ?? claim.student;
-    const feedback = await Review.exists({ booking: claim.booking, student: studentId, moderationStatus: { $ne: "rejected" } });
+    // One student-side rating exists per booking (parent or learner), so match on the booking.
+    const feedback = await Review.exists({ booking: claim.booking, moderationStatus: { $ne: "rejected" } });
     if (!feedback) {
       res.status(409).json({ success: false, message: "Cannot approve: the student has not provided feedback for this booking." });
       return;
     }
     if (!isClaimEvidenceComplete(claim)) {
-      res.status(409).json({ success: false, message: `Cannot approve: claim evidence is incomplete (a reason and at least ${MIN_EVIDENCE_DETAILS_LENGTH} characters of details are required).` });
+      res.status(409).json({ success: false, message: `Cannot approve: claim evidence is incomplete (a reason, a statement of at least ${MIN_EVIDENCE_DETAILS_LENGTH} characters and at least one attachment are required).` });
       return;
     }
   }

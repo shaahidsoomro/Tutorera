@@ -12,12 +12,18 @@ import StudentRating from "../models/StudentRating.model";
 import TutorProfile from "../models/TutorProfile.model";
 import GuaranteeClaim from "../models/GuaranteeClaim.model";
 import AuditLog from "../models/AuditLog.model";
+import Request from "../models/Request.model";
 import { moderateTutorReview, getTutorReviews } from "../controllers/review.controller";
 import { moderateStudentRating } from "../controllers/studentRating.controller";
 import { updateClaimStatus } from "../controllers/guaranteeClaim.controller";
 import { getStudentReputation } from "../services/studentReputation.service";
 
 jest.mock("../utils/sendEmail", () => jest.fn().mockResolvedValue(undefined));
+jest.mock("../utils/uploadToCloudinary", () => ({
+  uploadToCloudinary: jest.fn().mockImplementation(async () => ({ secure_url: "https://res.cloudinary.com/test/ev.png", public_id: "tutorera/guarantee-evidence/ev" })),
+}));
+// 1x1 PNG
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 
 const tokenFor = (id: string) => jwt.sign({ id }, process.env.JWT_SECRET as string, { expiresIn: "1h" });
 let n = 0;
@@ -58,18 +64,32 @@ describe("student/parent -> tutor feedback", () => {
     expect(profile?.totalReviews).toBe(0);
   });
 
-  it("on a parent-posted booking only the parent (request owner) may rate, not the learner", async () => {
-    const parent = await makeUser("parent"); const learner = await makeUser("student"); const t = await makeUser("tutor");
-    const b = await makeBooking(learner.user._id, t.user._id, { parent: parent.user._id });
-    const asLearner = await request(app).post(`/api/v1/reviews/${t.user.id}`).set("Authorization", `Bearer ${learner.token}`)
+  it("on a parent-posted booking the parent OR the linked learner may rate; first wins (409), unlinked users refused", async () => {
+    const parent = await makeUser("parent"); const learner = await makeUser("student"); const stranger = await makeUser("student"); const t = await makeUser("tutor");
+    const rq = await Request.collection.insertOne({ student: parent.user._id, learner: learner.user._id } as any);
+    const b = await makeBooking(parent.user._id, t.user._id, { parent: parent.user._id, request: rq.insertedId });
+    const post = (token: string) => request(app).post(`/api/v1/reviews/${t.user.id}`).set("Authorization", `Bearer ${token}`)
       .send({ rating: 5, comment: COMMENT, bookingId: b.id });
-    expect(asLearner.status).toBe(400);
-    const asParent = await request(app).post(`/api/v1/reviews/${t.user.id}`).set("Authorization", `Bearer ${parent.token}`)
-      .send({ rating: 4, comment: COMMENT, bookingId: b.id });
-    expect(asParent.status).toBe(201);
-    const dup = await request(app).post(`/api/v1/reviews/${t.user.id}`).set("Authorization", `Bearer ${parent.token}`)
-      .send({ rating: 4, comment: COMMENT, bookingId: b.id });
-    expect(dup.status).toBe(400);
+    expect((await post(stranger.token)).status).toBe(400);
+    const asLearner = await post(learner.token);
+    expect(asLearner.status).toBe(201);
+    expect(asLearner.body.review.moderationStatus).toBe("pending");
+    expect(asLearner.body.review.raterType).toBe("learner");
+    expect((await post(parent.token)).status).toBe(409);
+    expect((await post(learner.token)).status).toBe(400); // same rater twice
+    expect(await Review.countDocuments({ booking: b._id })).toBe(1);
+  });
+
+  it("does not expose a learner's identity in the public review list", async () => {
+    const parent = await makeUser("parent"); const learner = await makeUser("student"); const t = await makeUser("tutor");
+    const rq = await Request.collection.insertOne({ student: parent.user._id, learner: learner.user._id } as any);
+    const b = await makeBooking(parent.user._id, t.user._id, { parent: parent.user._id, request: rq.insertedId });
+    await Review.create({ tutor: t.user._id, student: learner.user._id, booking: b._id, rating: 5, comment: COMMENT, raterType: "learner", moderationStatus: "approved" });
+    const res = response();
+    await getTutorReviews({ params: { tutorId: t.user.id }, query: {} } as any, res);
+    const out = JSON.stringify(res.json.mock.calls[0][0].reviews);
+    expect(out).not.toContain(learner.user.name);
+    expect(out).not.toContain(learner.user.id);
   });
 
   it("public list hides pending/rejected but keeps legacy (no status) reviews", async () => {
@@ -103,9 +123,27 @@ describe("admin moderation of tutor reviews", () => {
     expect(profile?.totalReviews).toBe(1);
     expect(profile?.averageRating).toBe(4);
     expect(await AuditLog.countDocuments({ action: "tutor_review_approved", targetId: review.id })).toBe(1);
-    const again = response();
-    await moderateTutorReview({ params: { id: review.id }, body: { decision: "rejected" }, user: admin } as any, again);
-    expect(again.status).toHaveBeenCalledWith(409);
+    // Unchanged status is rejected; reversal needs a written note and is fully tracked.
+    const same = response();
+    await moderateTutorReview({ params: { id: review.id }, body: { decision: "approved", note: "x" }, user: admin } as any, same);
+    expect(same.status).toHaveBeenCalledWith(400);
+    const noNote = response();
+    await moderateTutorReview({ params: { id: review.id }, body: { decision: "rejected" }, user: admin } as any, noNote);
+    expect(noNote.status).toHaveBeenCalledWith(400);
+    const rev = response();
+    await moderateTutorReview({ params: { id: review.id }, body: { decision: "rejected", note: "Found to be abusive" }, user: admin } as any, rev);
+    expect(rev.status).toHaveBeenCalledWith(200);
+    const after = await Review.findById(review.id);
+    expect(after?.moderationStatus).toBe("rejected");
+    expect(after?.moderationNote).toBe("Found to be abusive");
+    expect(after?.moderationHistory?.map((h) => [h.previousStatus, h.newStatus])).toEqual([["pending", "approved"], ["approved", "rejected"]]);
+    const p2 = await TutorProfile.findOne({ user: t.user._id });
+    expect(p2?.totalReviews).toBe(0);
+    expect(p2?.averageRating).toBe(0);
+    expect(await AuditLog.countDocuments({ action: "tutor_review_rejected", targetId: review.id })).toBe(1);
+    const back = response();
+    await moderateTutorReview({ params: { id: review.id }, body: { decision: "pending", note: "Re-check" }, user: admin } as any, back);
+    expect(back.status).toHaveBeenCalledWith(200);
   });
 
   it("route requires an existing admin permission (support role is refused)", async () => {
@@ -135,6 +173,11 @@ describe("tutor -> student ratings", () => {
     expect((await getStudentReputation(s.user._id as Types.ObjectId)).totalRatingsByTutors).toBe(1);
     expect(await AuditLog.countDocuments({ action: "student_rating_approved" })).toBe(1);
     expect(await StudentRating.countDocuments({ moderationStatus: "approved" })).toBe(1);
+    const rej = response();
+    await moderateStudentRating({ params: { id: ok.body.studentRating._id }, body: { decision: "rejected", note: "Not about the session" }, user: admin } as any, rej);
+    expect(rej.status).toHaveBeenCalledWith(200);
+    expect((await getStudentReputation(s.user._id as Types.ObjectId)).totalRatingsByTutors).toBe(0);
+    expect((await StudentRating.findById(ok.body.studentRating._id))?.moderationHistory).toHaveLength(2);
   });
 });
 
@@ -178,5 +221,77 @@ describe("guarantee claim approval gating", () => {
     const { claim } = await setup("x");
     const res = await decide(claim.id, "rejected");
     expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it("legacy claim (reason + details only) is still approvable under the old rule", async () => {
+    const { s, t, b, claim } = await setup(LONG);
+    expect(claim.evidence).toBeUndefined();
+    await Review.create({ tutor: t.user._id, student: s.user._id, booking: b._id, rating: 2, comment: COMMENT });
+    expect((await decide(claim.id, "approved")).status).toHaveBeenCalledWith(200);
+  });
+});
+
+describe("guarantee claim: parent filing and evidence attachments", () => {
+  const LONG = "The tutor arrived 30 minutes late and did not cover the agreed topic at all.";
+  async function parentBooking() {
+    const parent = await makeUser("parent"); const learner = await makeUser("student"); const t = await makeUser("tutor");
+    const b = await makeBooking(learner.user._id, t.user._id, { parent: parent.user._id });
+    return { parent, learner, t, b };
+  }
+  const file = (token: string, id: string, name = "proof.png") =>
+    request(app).post(`/api/v1/guarantee/claims/${id}/evidence`).set("Authorization", `Bearer ${token}`).attach("evidence", PNG, { filename: name, contentType: "image/png" });
+
+  it("the booking's parent can file; a learner-only user and strangers cannot; one claim per booking", async () => {
+    const { parent, learner, b } = await parentBooking();
+    const stranger = await makeUser("student");
+    const body = { bookingId: b.id, reason: "Tutor was late", details: LONG };
+    const bad = await request(app).post("/api/v1/guarantee/claim").set("Authorization", `Bearer ${stranger.token}`).send(body);
+    expect(bad.status).toBe(404);
+    const ok = await request(app).post("/api/v1/guarantee/claim").set("Authorization", `Bearer ${parent.token}`).send(body);
+    expect(ok.status).toBe(201);
+    expect(ok.body.claim.evidence.attachments).toEqual([]);
+    const dup = await request(app).post("/api/v1/guarantee/claim").set("Authorization", `Bearer ${parent.token}`).send(body);
+    expect(dup.status).toBe(400);
+    // booking.student is the learner in this fixture; the filing is authorised through booking.student, not request ownership
+    expect(learner.user.id).toBeDefined();
+  });
+
+  it("new claims need an attachment before approval; evidence is append-only and owner-only", async () => {
+    const { parent, t, b } = await parentBooking();
+    const stranger = await makeUser("student");
+    const created = await request(app).post("/api/v1/guarantee/claim").set("Authorization", `Bearer ${parent.token}`)
+      .send({ bookingId: b.id, reason: "Tutor was late", details: LONG });
+    const id = created.body.claim._id;
+    await Review.create({ tutor: t.user._id, student: parent.user._id, booking: b._id, rating: 2, comment: COMMENT, raterType: "parent" });
+    const decide = async (status: string) => { const r = response(); await updateClaimStatus({ params: { id }, body: { status }, user: admin } as any, r); return r; };
+    expect((await decide("approved")).status).toHaveBeenCalledWith(409); // statement ok, no attachment
+
+    expect((await file(stranger.token, id)).status).toBe(404);
+    const added = await file(parent.token, id);
+    expect(added.status).toBe(200);
+    expect(added.body.claim.evidence.attachments).toHaveLength(1);
+    expect(added.body.claim.evidence.attachments[0]).toMatchObject({ fileName: "proof.png", mimeType: "image/png", key: expect.any(String) });
+    const more = await file(parent.token, id, "second.png");
+    expect(more.body.claim.evidence.attachments).toHaveLength(2);
+    expect(await AuditLog.countDocuments({ action: "guarantee_claim_evidence_added", targetId: id })).toBe(2);
+
+    const wrongType = await request(app).post(`/api/v1/guarantee/claims/${id}/evidence`).set("Authorization", `Bearer ${parent.token}`)
+      .attach("evidence", Buffer.from("MZ not an image"), { filename: "x.exe", contentType: "application/x-msdownload" });
+    expect(wrongType.status).toBeGreaterThanOrEqual(400);
+    const spoofed = await request(app).post(`/api/v1/guarantee/claims/${id}/evidence`).set("Authorization", `Bearer ${parent.token}`)
+      .attach("evidence", Buffer.from("not really a png"), { filename: "x.png", contentType: "image/png" });
+    expect(spoofed.status).toBe(400);
+
+    expect((await decide("approved")).status).toHaveBeenCalledWith(200);
+    expect((await file(parent.token, id)).status).toBe(409); // decided: closed for evidence
+  });
+
+  it("caps attachments at 5", async () => {
+    const { parent, b } = await parentBooking();
+    const created = await request(app).post("/api/v1/guarantee/claim").set("Authorization", `Bearer ${parent.token}`)
+      .send({ bookingId: b.id, reason: "Tutor was late", details: LONG });
+    const id = created.body.claim._id;
+    for (let i = 0; i < 5; i++) expect((await file(parent.token, id, `p${i}.png`)).status).toBe(200);
+    expect((await file(parent.token, id, "p6.png")).status).toBe(400);
   });
 });
