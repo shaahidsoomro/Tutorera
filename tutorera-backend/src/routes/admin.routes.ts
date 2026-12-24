@@ -43,7 +43,7 @@ import {
 } from "../controllers/refundRequest.controller";
 import { getAllReferrals, getReferralConfigAdmin, updateReferralConfigAdmin, exportReferralsAdmin, flagReferralFraud } from "../controllers/referral.controller";
 import { getAllStudentRatings, getStudentRatings, moderateStudentRating } from "../controllers/studentRating.controller";
-import { getTutorRatingsForAdmin, moderateTutorReview } from "../controllers/review.controller";
+import { getAllTutorRatings, getTutorRatingsForAdmin, moderateTutorReview } from "../controllers/review.controller";
 import { listApprovals, reviewApproval, submitApproval } from "../controllers/adminApproval.controller";
 import TutorProfile from "../models/TutorProfile.model";
 import { protect, authorize } from "../middlewares/auth.middleware";
@@ -258,7 +258,8 @@ router.get("/referrals/export", requirePermission("growth.read"), exportReferral
 router.patch("/referrals/:id/fraud", requirePermission("growth.manage"), flagReferralFraud);
 router.get("/referral-config", requirePermission("growth.manage"), getReferralConfigAdmin);
 router.put("/referral-config", requirePermission("growth.manage"), updateReferralConfigAdmin);
-router.get("/tutor-ratings", requirePermission("tutor.read"), getTutorRatingsForAdmin);
+router.get("/tutor-ratings", requirePermission("tutor.read"), getAllTutorRatings);
+router.get("/tutor-ratings/:tutorId", requirePermission("tutor.read"), getTutorRatingsForAdmin);
 router.get("/approvals", requirePermission("system.monitor"), listApprovals);
 router.post("/approvals", requirePermission("system.monitor"), submitApproval);
 // Reviewing an approval is a governance mutation. Read-only monitoring roles

@@ -315,13 +315,29 @@ export const moderateTutorReview = async (req: AuthRequest, res: Response): Prom
 // @route   GET /api/admin/tutor-ratings
 // @access  Private (admin)
 export const getAllTutorRatings = async (req: AuthRequest, res: Response): Promise<void> => {
-  const ratings = await Review.find()
-    .populate("tutor", "name email avatar")
-    .populate("student", "name email")
-    .populate("booking", "amount schedule createdAt")
-    .sort("-createdAt");
+  // Optional ?status=pending|approved|rejected. Legacy reviews without a
+  // moderationStatus count as approved. Full moderation fields are returned.
+  const status = typeof req.query.status === "string" ? req.query.status : undefined;
+  if (status !== undefined && !["pending", "approved", "rejected"].includes(status)) {
+    res.status(400).json({ success: false, message: "status must be pending, approved or rejected" });
+    return;
+  }
+  const filter: Record<string, any> = status === "approved" ? { ...PUBLIC_FEEDBACK_FILTER } : status ? { moderationStatus: status } : {};
+  const page = Math.max(1, parseInt(String(req.query.page ?? "1"), 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit ?? "50"), 10) || 50));
 
-  res.status(200).json({ success: true, total: ratings.length, ratings });
+  const [total, ratings] = await Promise.all([
+    Review.countDocuments(filter),
+    Review.find(filter)
+      .populate("tutor", "name email avatar")
+      .populate("student", "name email")
+      .populate("booking", "amount schedule createdAt")
+      .sort("-createdAt")
+      .skip((page - 1) * limit)
+      .limit(limit),
+  ]);
+
+  res.status(200).json({ success: true, total, page, limit, ratings });
 };
 
 // @desc    Get ratings for a specific tutor (admin)
