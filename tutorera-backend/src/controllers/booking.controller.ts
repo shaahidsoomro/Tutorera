@@ -5,7 +5,6 @@ import Booking from "../models/Booking.model";
 import BookedSlot from "../models/BookedSlot.model";
 import Bid from "../models/Bid.model";
 import RequestModel from "../models/Request.model";
-import SafetyCase from "../models/SafetyCase.model";
 import { creditReferrerOnFirstBooking } from "../controllers/referral.controller";
 import sendEmail from "../utils/sendEmail";
 import { bookingCancelledEmail } from "../utils/emailTemplates";
@@ -544,107 +543,5 @@ export const rejectReschedule = async (req: AuthRequest, res: Response): Promise
   res.status(200).json({ success: true, message: "Reschedule proposal declined. Original time stands." });
 };
 
-// @desc    Student raises a dispute on a booking
-// @route   POST /api/bookings/:id/dispute
-// @access  Private (student)
-export const raiseBookingDispute = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { reason, details } = req.body;
-  const userId = req.user?._id;
-
-  if (!reason || typeof reason !== "string" || reason.trim().length < 5) {
-    res.status(400).json({ success: false, message: "Please provide a reason for the dispute (min 5 characters)." });
-    return;
-  }
-
-  const booking = await Booking.findById(req.params.id);
-  if (!booking) {
-    res.status(404).json({ success: false, message: "Booking not found." });
-    return;
-  }
-
-  const isStudent = booking.student.toString() === userId?.toString();
-  const isTutor = booking.tutor.toString() === userId?.toString();
-  if (!isStudent && !isTutor) {
-    res.status(403).json({ success: false, message: "You are not a party to this booking." });
-    return;
-  }
-
-  if (["cancelled"].includes(booking.status)) {
-    res.status(400).json({ success: false, message: "Disputes cannot be raised on cancelled bookings." });
-    return;
-  }
-
-  // Disputes only make sense once money has moved and before it is settled.
-  const DISPUTABLE_PAYMENT_STATES = ["confirmed", "chargeback"];
-  const previousPaymentStatus = booking.paymentStatus || "pending";
-  if (!DISPUTABLE_PAYMENT_STATES.includes(previousPaymentStatus)) {
-    res.status(409).json({
-      success: false,
-      code: "INVALID_PAYMENT_STATE_FOR_DISPUTE",
-      message: `A dispute cannot be raised on a booking with payment status "${previousPaymentStatus}".`,
-    });
-    return;
-  }
-
-  // Only another billing dispute blocks this one; safety reports on the same
-  // booking are independent. Pre-caseType disputes were stored as student_protection.
-  const existingCase = await SafetyCase.findOne({
-    booking: booking._id,
-    $or: [{ caseType: "billing_dispute" }, { caseType: { $exists: false }, category: "student_protection" }],
-  });
-  if (existingCase) {
-    res.status(409).json({ success: false, message: "A dispute is already open for this booking.", caseId: existingCase.caseId });
-    return;
-  }
-
-  const reportedUserId = isStudent ? booking.tutor : booking.student;
-  const caseId = `SC-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-
-  // Atomically claim the payment-state transition so concurrent requests/state changes cannot race.
-  const flipped = await Booking.findOneAndUpdate(
-    { _id: booking._id, paymentStatus: previousPaymentStatus },
-    { $set: { paymentStatus: "disputed" } },
-    { returnDocument: "after" }
-  );
-  if (!flipped) {
-    res.status(409).json({ success: false, code: "INVALID_PAYMENT_STATE_FOR_DISPUTE", message: "Booking payment state changed. Please refresh and try again." });
-    return;
-  }
-
-  let safetyCase;
-  try {
-    safetyCase = await SafetyCase.create({
-      caseId,
-      reporter: userId,
-      reportedUser: reportedUserId,
-      booking: booking._id,
-      category: "student_protection",
-      caseType: "billing_dispute",
-      severity: "medium",
-      evidence: details ? [{ type: "message", note: details.slice(0, 2000), submittedAt: new Date() }] : [],
-      internalNotes: [{ author: userId, text: `Dispute raised by ${isStudent ? "student" : "tutor"}: ${reason.trim()}`, createdAt: new Date() }],
-    });
-  } catch (err) {
-    await Booking.findOneAndUpdate({ _id: booking._id, paymentStatus: "disputed" }, { $set: { paymentStatus: previousPaymentStatus } });
-    if ((err as { code?: number }).code === 11000) {
-      res.status(409).json({ success: false, message: "A dispute is already open for this booking." });
-      return;
-    }
-    throw err;
-  }
-
-  await logAudit({
-    action: "booking_dispute_raised",
-    actor: req.user?.name ?? "Unknown",
-    actorId: userId?.toString(),
-    entity: "Booking",
-    targetId: booking._id.toString(),
-    metadata: { caseId, reason: reason.trim() },
-  });
-
-  res.status(201).json({
-    success: true,
-    message: "Dispute raised. Our team will review it within 24–48 hours.",
-    caseId: safetyCase.caseId,
-  });
-};
+// Billing disputes (student/parent/tutor) live in billingDispute.controller.ts; re-exported for existing imports.
+export { raiseBookingDispute } from "./billingDispute.controller";
