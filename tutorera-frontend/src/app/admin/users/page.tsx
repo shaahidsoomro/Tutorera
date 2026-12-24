@@ -5,7 +5,7 @@ import { ShieldAlert, Search } from "lucide-react";
 import api from "@/lib/axios";
 import { showSuccess } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api-errors";
-import { buildEnforcementPayload, MIN_ENFORCEMENT_REASON, validateEnforcement, type EnforcementFieldErrors } from "@/lib/account-enforcement";
+import { buildEnforcementPayload, earliestEndDate, MIN_ENFORCEMENT_REASON, validateEnforcement, type EnforcementFieldErrors } from "@/lib/account-enforcement";
 
 const C = UI_COLORS;
 
@@ -40,6 +40,7 @@ export default function UsersPage() {
   const [enforcementReason, setEnforcementReason] = useState("");
   const [suspendedUntil, setSuspendedUntil] = useState("");
   const [safetyCaseId, setSafetyCaseId] = useState("");
+  const [minEndDate, setMinEndDate] = useState("");
   const [fieldErrors, setFieldErrors] = useState<EnforcementFieldErrors>({});
   const [submitError, setSubmitError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -76,6 +77,7 @@ export default function UsersPage() {
     setEnforcementReason("");
     setSuspendedUntil("");
     setSafetyCaseId("");
+    setMinEndDate(earliestEndDate());
     setFieldErrors({});
     setSubmitError("");
   };
@@ -305,7 +307,7 @@ export default function UsersPage() {
             {enforcementAction === "suspend" && (
               <>
                 <label style={{ display: "block", fontWeight: 700, color: C.primary, marginTop: 14 }}>Suspension end date (optional)
-                  <input type="date" value={suspendedUntil} onChange={(event) => setSuspendedUntil(event.target.value)} min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)} aria-invalid={!!fieldErrors.suspendedUntil} aria-describedby="enforcement-until-hint" style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 6, padding: 10, border: `1px solid ${fieldErrors.suspendedUntil ? STATUS_COLORS.danger.color : C.border}`, borderRadius: 6 }} />
+                  <input type="date" value={suspendedUntil} onChange={(event) => setSuspendedUntil(event.target.value)} min={minEndDate} aria-invalid={!!fieldErrors.suspendedUntil} aria-describedby="enforcement-until-hint" style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 6, padding: 10, border: `1px solid ${fieldErrors.suspendedUntil ? STATUS_COLORS.danger.color : C.border}`, borderRadius: 6 }} />
                 </label>
                 <p id="enforcement-until-hint" style={{ margin: "4px 0 0", color: C.gray500, fontSize: "0.75rem" }}>Leave empty for an indefinite suspension, which requires a safety case. The account is reinstated automatically at the end of the chosen day.</p>
                 {fieldErrors.suspendedUntil && <p role="alert" style={{ margin: "4px 0 0", color: STATUS_COLORS.danger.color, fontSize: "0.8rem" }}>{fieldErrors.suspendedUntil}</p>}

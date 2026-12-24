@@ -3,7 +3,10 @@ import { UI_COLORS, STATUS_COLORS, TEXT_COLORS } from "@/lib/brand";
 import { useEffect, useState } from "react";
 import { CheckCircle, XCircle, Clock, Shield } from "lucide-react";
 import api from "@/lib/axios";
-import { showSuccess, showError } from "@/lib/toast";
+import { showError } from "@/lib/toast";
+import { apiErrorInfo } from "@/lib/api-errors";
+import EvidenceLink from "@/components/guarantee/EvidenceLink";
+import { evidenceChecklist, isEvidenceComplete, type ClaimEvidence } from "@/lib/guarantee-claims";
 
 const C = UI_COLORS;
 
@@ -14,6 +17,7 @@ interface Claim {
   booking: { amount: number; schedule: string; teachingMode: string; createdAt: string };
   reason: string;
   details: string;
+  evidence?: ClaimEvidence | null;
   status: "pending" | "approved" | "rejected";
   adminNote: string;
   createdAt: string;
@@ -26,6 +30,7 @@ export default function GuaranteeClaimsPage() {
   const [filter, setFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [adminNotes, setAdminNotes] = useState<Record<string, string>>({});
+  const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     api.get("/admin/guarantee-claims")
@@ -39,6 +44,7 @@ export default function GuaranteeClaimsPage() {
 
   const handleAction = async (id: string, status: "approved" | "rejected") => {
     setActionLoading(id);
+    setActionErrors(prev => ({ ...prev, [id]: "" }));
     try {
       const res = await api.patch(`/admin/guarantee-claims/${id}`, {
         status,
@@ -46,8 +52,10 @@ export default function GuaranteeClaimsPage() {
       });
       setClaims(prev => prev.map(c => c._id === id ? { ...c, ...res.data.claim } : c));
       setExpanded(null);
-    } catch {
-      showError("Action failed.");
+    } catch (err) {
+      // 409 explains why an approval is blocked: the student's feedback is missing/rejected, or the evidence is incomplete.
+      const info = apiErrorInfo(err, "Action failed.");
+      setActionErrors(prev => ({ ...prev, [id]: info.message }));
     } finally {
       setActionLoading(null);
     }
@@ -118,7 +126,7 @@ export default function GuaranteeClaimsPage() {
                 <div style={{ borderTop: `1px solid ${C.border}`, padding: '1.5rem', backgroundColor: C.gray50 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
                     <div style={{ backgroundColor: C.surface, borderRadius: '0.75rem', padding: '1rem', border: `1px solid ${C.border}` }}>
-                      <p style={{ fontSize: '0.75rem', fontWeight: 700, color: TEXT_COLORS.muted, textTransform: 'uppercase', marginBottom: '0.75rem' }}>Student</p>
+                      <p style={{ fontSize: '0.75rem', fontWeight: 700, color: TEXT_COLORS.muted, textTransform: 'uppercase', marginBottom: '0.75rem' }}>Filed by (student or parent)</p>
                       <p style={{ fontSize: '0.875rem', fontWeight: 600, color: C.primary }}>{claim.student.name}</p>
                       <p style={{ fontSize: '0.8rem', color: C.gray500 }}>{claim.student.email}</p>
                       {claim.student.phone && <p style={{ fontSize: '0.8rem', color: C.gray500 }}>{claim.student.phone}</p>}
@@ -143,6 +151,24 @@ export default function GuaranteeClaimsPage() {
                     {claim.details && <p style={{ fontSize: '0.875rem', color: C.gray500, lineHeight: 1.6 }}>{claim.details}</p>}
                   </div>
 
+                  {/* Evidence */}
+                  <div style={{ backgroundColor: C.surface, borderRadius: '0.75rem', padding: '1rem', border: `1px solid ${C.border}`, marginBottom: '1.25rem' }}>
+                    <p style={{ fontSize: '0.75rem', fontWeight: 700, color: TEXT_COLORS.muted, textTransform: 'uppercase', marginBottom: '0.5rem' }}>Evidence</p>
+                    {claim.evidence?.statement && <p style={{ fontSize: '0.875rem', color: C.primary, lineHeight: 1.6, whiteSpace: 'pre-wrap', margin: '0 0 0.5rem' }}>{claim.evidence.statement}</p>}
+                    {(claim.evidence?.attachments?.length ?? 0) > 0
+                      ? <div style={{ display: 'grid', gap: 4, marginBottom: '0.75rem' }}>{claim.evidence!.attachments!.map(a => <EvidenceLink key={a.key} claimId={claim._id} attachment={a} />)}</div>
+                      : claim.evidence && <p style={{ fontSize: '0.8rem', color: C.gray500, margin: '0 0 0.75rem' }}>No attachments uploaded.</p>}
+                    <ul style={{ margin: 0, padding: 0, listStyle: 'none', fontSize: '0.8rem' }} aria-label="Evidence completeness">
+                      {evidenceChecklist(claim).map(item => (
+                        <li key={item.label} style={{ color: item.ok ? C.success : STATUS_COLORS.warning.color, fontWeight: 600 }}>{item.ok ? '✓' : '✗'} {item.label}</li>
+                      ))}
+                    </ul>
+                    {claim.status === "pending" && !isEvidenceComplete(claim) && (
+                      <p style={{ margin: '0.5rem 0 0', fontSize: '0.78rem', color: STATUS_COLORS.warning.color }}>Approval is blocked until the evidence is complete. Rejection is not affected.</p>
+                    )}
+                    <p style={{ margin: '0.5rem 0 0', fontSize: '0.78rem', color: C.gray500 }}>Approval also requires the student-side feedback for this booking to exist and not be rejected (see Tutor Reviews).</p>
+                  </div>
+
                   {/* Admin actions — only for pending */}
                   {claim.status === "pending" && (
                     <div>
@@ -154,9 +180,11 @@ export default function GuaranteeClaimsPage() {
                           value={adminNotes[claim._id] || ""}
                           onChange={e => setAdminNotes(prev => ({ ...prev, [claim._id]: e.target.value }))}
                           placeholder="e.g. Refund will be processed within 3-5 business days"
+                          maxLength={500}
                           style={{ width: '100%', padding: '0.6rem 1rem', border: `1.5px solid ${C.border}`, borderRadius: '0.5rem', fontSize: '0.875rem', outline: 'none', boxSizing: 'border-box' }}
                         />
                       </div>
+                      {actionErrors[claim._id] && <p role="alert" style={{ margin: '0 0 0.75rem', padding: '0.6rem 0.85rem', borderRadius: '0.5rem', backgroundColor: STATUS_COLORS.danger.bg, border: `1px solid ${STATUS_COLORS.danger.border}`, color: STATUS_COLORS.danger.color, fontSize: '0.85rem', fontWeight: 600 }}>{actionErrors[claim._id]}</p>}
                       <div style={{ display: 'flex', gap: '0.75rem' }}>
                         <button onClick={() => handleAction(claim._id, "approved")}
                           disabled={actionLoading === claim._id}
