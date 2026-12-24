@@ -27,6 +27,7 @@ import { logAudit } from "../utils/logAudit";
 import ScheduledJobLease from "../models/ScheduledJobLease.model";
 import ScheduledJobRun from "../models/ScheduledJobRun.model";
 import { JOB_SCHEDULES } from "../config/scheduledJobs";
+import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
 
 // ─── 1. Control Tower Operational Pulse & Action Triage ───────────────────────
 
@@ -45,6 +46,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     failedPayments,
     openSafetyCases,
     disputedBookings,
+    staleCheckoutHolds,
     atRiskItems,
   ] = await Promise.all([
     Request.countDocuments({
@@ -68,6 +70,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     Booking.countDocuments({ paymentStatus: "failed" }),
     SafetyCase.countDocuments({ status: { $in: ["open", "under_investigation"] } }),
     Booking.countDocuments({ paymentStatus: "disputed" }),
+    countStaleCheckoutHolds(now),
     AtRiskRequestService.getAtRiskRequests(15, _req.app.get("io")),
   ]);
 
@@ -146,6 +149,18 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     });
   }
 
+  if (staleCheckoutHolds > 0) {
+    urgentActions.push({
+      id: "stale-checkout-holds",
+      type: "finance",
+      severity: "high",
+      title: `${staleCheckoutHolds} checkout hold${staleCheckoutHolds !== 1 ? "s" : ""} past expiry awaiting review`,
+      detail: "Held checkouts are never auto-released; check payment evidence before resolving.",
+      link: "/admin/reconciliation",
+      actionLabel: "Review Holds",
+    });
+  }
+
   res.json({
     success: true,
     pulse: {
@@ -158,6 +173,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
       failedPayments,
       openSafetyCases,
       disputedBookings,
+      staleCheckoutHolds,
     },
     urgentActions,
     atRiskPreview: atRiskItems.slice(0, 5),

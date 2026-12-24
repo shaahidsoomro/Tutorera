@@ -5,20 +5,24 @@ import Booking from "../models/Booking.model";
 import PaymentLedger from "../models/PaymentLedger.model";
 import PaymentWebhookEvent from "../models/PaymentWebhookEvent.model";
 import PaymentCheckoutIntent from "../models/PaymentCheckoutIntent.model";
+import { STALE_HOLD_SCAN_LIMIT, reviewQueueFilter, scoreHolds, summarizeScored } from "../services/staleCheckoutHolds.service";
 
-/** Read-only review queue: a hold is not evidence that money was received. */
+/** Read-only review queue: a hold is not evidence that money was received. Evidence-found and critical holds sort first. */
 export async function listPaymentHolds(req: AuthRequest, res: Response): Promise<void> {
   const parsedPage = Number(req.query.page);
   const page = Number.isFinite(parsedPage) ? Math.min(10000, Math.max(1, Math.floor(parsedPage))) : 1;
   const limit = Math.min(50, Math.max(1, Math.floor(Number(req.query.limit) || 25)));
-  const filter = { status: "payment_pending" as const, $or: [
-    { paymentOutcomeUnknown: true },
-    { checkoutStartedAt: { $exists: true }, paymentPendingExpiresAt: { $lte: new Date() } },
-  ] };
-  const [total, holds] = await Promise.all([
-    Bid.countDocuments(filter),
-    Bid.find(filter).select("request amount currency paymentOutcomeUnknown paymentPendingExpiresAt paymentReservationId checkoutStartedAt updatedAt").populate("request", "subject level countryCode status acceptedOffer").sort({ updatedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
-  ]);
+  const now = new Date();
+  // Score the whole review queue (bounded) so evidence-found / critical holds sort first across pages.
+  const candidates = await Bid.find(reviewQueueFilter(now)).select("paymentReservationId paymentPendingExpiresAt checkoutStartedAt updatedAt").sort({ updatedAt: -1, _id: -1 }).limit(STALE_HOLD_SCAN_LIMIT).lean();
+  const scored = await scoreHolds(candidates, now);
+  const summary = summarizeScored(scored);
+  const total = summary.total;
+  const scoreById = new Map(scored.map(row => [String(row.hold._id), row]));
+  const pageIds = scored.slice((page - 1) * limit, page * limit).map(row => row.hold._id);
+  const pageDocs = await Bid.find({ _id: { $in: pageIds } }).select("request amount currency paymentOutcomeUnknown paymentPendingExpiresAt paymentReservationId checkoutStartedAt updatedAt").populate("request", "subject level countryCode status acceptedOffer").lean();
+  const docById = new Map(pageDocs.map(doc => [String(doc._id), doc]));
+  const holds = pageIds.map(id => docById.get(String(id))).filter((doc): doc is typeof pageDocs[number] => !!doc);
   const ids = holds.map(hold => hold._id);
   const bookings = await Booking.find({ bid: { $in: ids } }).select("_id bid").lean();
   const ledger = await PaymentLedger.find({ $or: [{ bid: { $in: ids } }, { booking: { $in: bookings.map(row => row._id) } }] }).select("bid booking providerTransactionId eventType status currency grossAmount createdAt").sort({ createdAt: -1 }).lean();
@@ -32,10 +36,10 @@ export async function listPaymentHolds(req: AuthRequest, res: Response): Promise
     const record = latest.get(String(hold._id));
     const intent = latestIntent.get(String(hold._id));
     const reqRecord = hold.request as unknown as { _id?: unknown; subject?: string; level?: string; countryCode?: string; status?: string; acceptedOffer?: unknown } | null;
-    return { id: hold._id, request: reqRecord ? { id: reqRecord._id, subject: reqRecord.subject, level: reqRecord.level, countryCode: reqRecord.countryCode, status: reqRecord.status, selected: String(reqRecord.acceptedOffer || "") === String(hold._id) } : null, amount: hold.amount, currency: hold.currency, outcomeUnknown: !!hold.paymentOutcomeUnknown, startedAt: hold.checkoutStartedAt, expiresAt: hold.paymentPendingExpiresAt, updatedAt: hold.updatedAt, hasReservationId: !!hold.paymentReservationId, latestIntent: intent ? { reference: intent._id, state: intent.state, amount: intent.amount, currency: intent.currency, createdAt: intent.createdAt } : null, latestLedger: record ? { reference: record.providerTransactionId, eventType: record.eventType, status: record.status, amount: record.grossAmount, currency: record.currency, createdAt: record.createdAt } : null };
+    return { id: hold._id, request: reqRecord ? { id: reqRecord._id, subject: reqRecord.subject, level: reqRecord.level, countryCode: reqRecord.countryCode, status: reqRecord.status, selected: String(reqRecord.acceptedOffer || "") === String(hold._id) } : null, amount: hold.amount, currency: hold.currency, outcomeUnknown: !!hold.paymentOutcomeUnknown, startedAt: hold.checkoutStartedAt, expiresAt: hold.paymentPendingExpiresAt, updatedAt: hold.updatedAt, hasReservationId: !!hold.paymentReservationId, ageHours: scoreById.get(String(hold._id))?.ageHours ?? 0, severity: scoreById.get(String(hold._id))?.severity ?? "normal", ledgerEvidence: scoreById.get(String(hold._id))?.ledgerEvidence ?? { found: false, ledger: false, booking: false, webhook: false }, latestIntent: intent ? { reference: intent._id, state: intent.state, amount: intent.amount, currency: intent.currency, createdAt: intent.createdAt } : null, latestLedger: record ? { reference: record.providerTransactionId, eventType: record.eventType, status: record.status, amount: record.grossAmount, currency: record.currency, createdAt: record.createdAt } : null };
   });
   res.setHeader("Cache-Control", "no-store");
-  res.json({ success: true, total, page, limit, holds: items });
+  res.json({ success: true, total, page, limit, summary, holds: items });
 }
 
 /** Verified event receipt only; event status is not a settlement decision. */

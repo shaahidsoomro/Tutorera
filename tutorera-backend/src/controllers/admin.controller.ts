@@ -16,6 +16,7 @@ import Contact from "../models/Contact.model";
 import { sendNotification } from "../utils/socket";
 import { GST_PERCENT, PLATFORM_FEE_PERCENT } from "../config/constants";
 import { hasPermission } from "../config/rbac";
+import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import Request from "../models/Request.model";
@@ -54,7 +55,7 @@ export const getDashboardStats = async (req: AuthRequest, res: Response): Promis
   const [
     totalUsers, totalTutors, totalStudents,
     pendingVerifications, approvedTutors,
-    totalBookings, totalContacts, disputedBookings,
+    totalBookings, totalContacts, disputedBookings, staleCheckoutHolds,
   ] = await Promise.all([
     User.countDocuments(),
     User.countDocuments({ role: "tutor" }),
@@ -64,6 +65,7 @@ export const getDashboardStats = async (req: AuthRequest, res: Response): Promis
     Booking.countDocuments(),
     Contact.countDocuments(),
     Booking.countDocuments({ paymentStatus: "disputed" }),
+    countStaleCheckoutHolds(),
   ]);
 
   res.status(200).json({
@@ -77,6 +79,7 @@ export const getDashboardStats = async (req: AuthRequest, res: Response): Promis
       totalBookings,
       totalContacts,
       disputedBookings,
+      staleCheckoutHolds,
     },
   });
 };
