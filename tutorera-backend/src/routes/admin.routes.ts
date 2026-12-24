@@ -42,8 +42,8 @@ import {
   voidExternalRefundEvidence,
 } from "../controllers/refundRequest.controller";
 import { getAllReferrals, getReferralConfigAdmin, updateReferralConfigAdmin, exportReferralsAdmin, flagReferralFraud } from "../controllers/referral.controller";
-import { getAllStudentRatings, getStudentRatings } from "../controllers/studentRating.controller";
-import { getTutorRatingsForAdmin } from "../controllers/review.controller";
+import { getAllStudentRatings, getStudentRatings, moderateStudentRating } from "../controllers/studentRating.controller";
+import { getTutorRatingsForAdmin, moderateTutorReview } from "../controllers/review.controller";
 import { listApprovals, reviewApproval, submitApproval } from "../controllers/adminApproval.controller";
 import TutorProfile from "../models/TutorProfile.model";
 import { protect, authorize } from "../middlewares/auth.middleware";
@@ -255,6 +255,9 @@ router.post("/approvals", requirePermission("system.monitor"), submitApproval);
 // Reviewing an approval is a governance mutation. Read-only monitoring roles
 // may inspect and submit requests, but cannot authorize the requested action.
 router.post("/approvals/:id/review", requirePermission("roles.manage"), reviewApproval);
+// Feedback moderation reuses tutor.quality_manage (tutor_operations / super_admin).
+router.patch("/tutor-ratings/:id/moderate", requirePermission("tutor.quality_manage"), moderateTutorReview);
+router.patch("/student-ratings/:id/moderate", requirePermission("tutor.quality_manage"), moderateStudentRating);
 router.get("/student-ratings", requirePermission("student.read"), getAllStudentRatings);
 router.get("/student-ratings/:studentId", requirePermission("student.read"), getStudentRatings);
 

@@ -1,11 +1,22 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 
+export interface IClaimAttachment {
+  url: string;
+  key: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: Date;
+}
+
 export interface IGuaranteeClaim extends Document {
   student: Types.ObjectId;
   booking: Types.ObjectId;
   tutor: Types.ObjectId;
   reason: string;
   details: string;
+  // Absent on legacy claims (reason + details only).
+  evidence?: { statement: string; attachments: IClaimAttachment[] };
   status: "pending" | "approved" | "rejected";
   adminNote: string;
   resolvedAt?: Date;
@@ -14,6 +25,19 @@ export interface IGuaranteeClaim extends Document {
   updatedAt: Date;
 }
 
+const attachmentSchema = new Schema<IClaimAttachment>(
+  {
+    url: { type: String, required: true },
+    key: { type: String, required: true },
+    fileName: { type: String, required: true, maxlength: 200 },
+    mimeType: { type: String, required: true },
+    sizeBytes: { type: Number, required: true, min: 1 },
+    uploadedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+const evidenceSchema = new Schema({ statement: { type: String, default: "", trim: true, maxlength: 4000 }, attachments: { type: [attachmentSchema], default: [] } }, { _id: false });
+
 const guaranteeClaimSchema = new Schema<IGuaranteeClaim>(
   {
     student: { type: Schema.Types.ObjectId, ref: "User", required: true },
@@ -21,6 +45,7 @@ const guaranteeClaimSchema = new Schema<IGuaranteeClaim>(
     tutor:   { type: Schema.Types.ObjectId, ref: "User", required: true },
     reason:  { type: String, required: true, trim: true },
     details: { type: String, default: "", trim: true },
+    evidence: { type: evidenceSchema },
     status:  { type: String, enum: ["pending", "approved", "rejected"], default: "pending" },
     adminNote: { type: String, default: "" },
   },
