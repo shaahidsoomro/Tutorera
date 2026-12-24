@@ -17,7 +17,7 @@ import {
   Users,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -113,7 +113,7 @@ export default function SupervisorAgentPage() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ExecutionResult | null>(null);
-  const [agents] = useState<AgentDefinition[]>([
+  const [agents, setAgents] = useState<AgentDefinition[]>([
     {
       id: "tutor-operations",
       name: "Tutor Operations Agent",
@@ -165,6 +165,13 @@ export default function SupervisorAgentPage() {
       status: "active",
     },
   ]);
+  useEffect(() => {
+    let active = true;
+    api.get("/admin/agents").then(({ data }) => {
+      if (active && Array.isArray(data.agents)) setAgents(data.agents);
+    }).catch(() => { /* execution errors remain visible when the user runs a query */ });
+    return () => { active = false; };
+  }, []);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [expandedAgent, setExpandedAgent] = useState<string | null>(null);
 
