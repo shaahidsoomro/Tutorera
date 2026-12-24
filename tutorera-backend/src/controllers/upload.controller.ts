@@ -15,6 +15,7 @@ import { logAudit } from "../utils/logAudit";
 import { sendNotification } from "../utils/socket";
 import { setAccountStatus } from "../services/accountLifecycle.service";
 import { syncReviewQueueForProfile } from "../services/verification.service";
+import { safeMarkReverificationSubmitted } from "../services/tutorReverification.service";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const DOCUMENT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
@@ -289,6 +290,8 @@ export const uploadVerificationDocs = async (
   ));
 
   await flagPendingQualificationBookings(updated);
+  // Re-verification campaign (audit T1): required/overdue -> submitted once the requested evidence is on file.
+  await safeMarkReverificationSubmitted(updated._id);
 
   if (resubmittedDocs.length > 0) {
     const tutorUser = await User.findById(req.user?._id).select("name email applicationId");

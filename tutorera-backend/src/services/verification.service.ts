@@ -7,6 +7,16 @@ import { sendNotification } from "../utils/socket";
 import { logAudit } from "../utils/logAudit";
 import { recordStatusEvent } from "./tracking.service";
 import { StatusEvent } from "../models/TutorApplicationStatusHistory.model";
+import { gapReasonFor, hasComponentEvidence, isValidOverrideReason, OVERRIDE_REASON_MIN_LENGTH } from "./tutorEvidence.service";
+import { safeMarkReverificationVerified } from "./tutorReverification.service";
+
+/** Thrown when an approval has no stored document and no valid override reason (audit T1). */
+export class EvidenceRequiredError extends Error {
+  readonly statusCode = 422;
+  constructor(public readonly component: string, public readonly missing: string[]) {
+    super(`Cannot approve ${component}: no document is on file. Pass an overrideReason of at least ${OVERRIDE_REASON_MIN_LENGTH} characters to approve without one.`);
+  }
+}
 
 const COMPONENTS = ["cnic", "degree", "demoVideo", "police"] as const;
 type VerificationComponent = (typeof COMPONENTS)[number];
@@ -188,7 +198,8 @@ export async function assignReviewItem(
 export async function approveComponent(
   reviewId: string,
   actor: ReviewActor,
-  io?: import("socket.io").Server
+  io?: import("socket.io").Server,
+  options: { overrideReason?: string } = {}
 ): Promise<any> {
   const item = await TutorDocumentReview.findById(reviewId);
   if (!item) {
@@ -204,6 +215,11 @@ export async function approveComponent(
   const previousStatus = item.status;
   const statusField = getComponentField(component);
   const reviewedField = getComponentReviewedField(component);
+
+  const overridden = !hasComponentEvidence(profile, component);
+  if (overridden && !isValidOverrideReason(options.overrideReason)) {
+    throw new EvidenceRequiredError(component, [gapReasonFor(component)]);
+  }
 
   (profile as any)[statusField] = "approved";
   (profile as any)[reviewedField] = new Date();
@@ -243,13 +259,16 @@ export async function approveComponent(
         entity: "TutorProfile",
         targetId: item.tutorProfile.toString(),
         targetName: tutorUser?.name || "Tutor",
-        metadata: { component },
+        metadata: overridden ? { component, overrideReason: options.overrideReason!.trim(), withoutDocument: true } : { component },
       }, session);
       await cleanupDuplicateQueueItems(item.tutor, item.tutorProfile, component, session);
     });
   } finally {
     await session.endSession();
   }
+
+  // Re-verification bookkeeping (audit T1): status only, never alters visibility.
+  await safeMarkReverificationVerified(item.tutorProfile);
 
   // Notifications are outside the transaction: they are best-effort and must
   // not roll back committed verification state if the delivery service is down.

@@ -78,7 +78,8 @@ function makeMockSession() {
 }
 
 function makeProfile() {
-  return { _id: makeId(), save: jest.fn().mockResolvedValue(undefined) };
+  // cnicFront: approval now requires a stored document (audit T1).
+  return { _id: makeId(), cnicFront: "https://files.example/cnic-front.jpg", save: jest.fn().mockResolvedValue(undefined) };
 }
 
 function makeItem(profileId: mongoose.Types.ObjectId) {

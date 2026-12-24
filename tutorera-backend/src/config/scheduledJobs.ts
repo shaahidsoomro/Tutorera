@@ -11,6 +11,7 @@ export const JOB_SCHEDULES = [
   { name: "agreement-reminder-delivery", cron: "0 4 * * *", intervalMs: 24 * 60 * 60_000, leaseMs: 23 * 60 * 60_000, initialDelayMs: 40_000 },
   { name: "missing-document-reminder-delivery", cron: "0 4 * * *", intervalMs: 24 * 60 * 60_000, leaseMs: 23 * 60 * 60_000, initialDelayMs: 50_000 },
   { name: "minor-status-refresh", cron: "0 3 * * *", intervalMs: 24 * 60 * 60_000, leaseMs: 23 * 60 * 60_000, initialDelayMs: 55_000 },
+  { name: "tutor-reverification-reminders", cron: "0 3 * * *", intervalMs: 24 * 60 * 60_000, leaseMs: 23 * 60 * 60_000, initialDelayMs: 65_000 },
 ] as const;
 
 export type ScheduledJobName = typeof JOB_SCHEDULES[number]["name"];

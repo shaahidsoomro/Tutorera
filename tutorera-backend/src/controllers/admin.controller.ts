@@ -46,6 +46,18 @@ import {
   homeTuitionDeactivatedEmail,
 } from "../utils/trackingEmails";
 import { generateTutorPayoutReport, resolvePayoutReportPeriod } from "../services/payoutReport.service";
+import {
+  gapReasonFor,
+  getEvidenceGaps,
+  hasComponentEvidence,
+  isValidOverrideReason,
+  OVERRIDE_REASON_MIN_LENGTH,
+  requiredEvidenceComponents,
+  type EvidenceComponent,
+} from "../services/tutorEvidence.service";
+import { safeMarkReverificationVerified } from "../services/tutorReverification.service";
+
+const BULK_VERIFY_MAX_TUTORS = 500;
 
 
 // @desc    Get dashboard stats
@@ -140,7 +152,7 @@ export const getTutorFullData = async (req: AuthRequest, res: Response): Promise
 // @route   PATCH /api/admin/verify/:id
 // @access  Private (admin)
 export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { status, reason } = req.body;
+  const { status, reason, overrideReason } = req.body;
 
   if (!["approved", "rejected"].includes(status)) {
     res.status(400).json({ success: false, message: "Status must be approved or rejected" });
@@ -172,6 +184,29 @@ export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void
   };
   const io = req.app.get("io");
   const now = new Date();
+
+  // Audit T1: never approve a component that has no stored document unless an
+  // admin explicitly overrides with a written reason, which is audit-logged.
+  let overriddenComponents: EvidenceComponent[] = [];
+  if (status === "approved") {
+    const wouldApprove = (["cnic", "degree", "police"] as const).filter((kind) => {
+      const current = (profile as any)[`${kind}VerificationStatus`];
+      return current !== "not_submitted" && current !== "not_required";
+    });
+    const missingEvidence = wouldApprove.filter((kind) => !hasComponentEvidence(profile, kind));
+    if (missingEvidence.length > 0) {
+      if (!isValidOverrideReason(overrideReason)) {
+        res.status(422).json({
+          success: false,
+          message: `Cannot approve: no document is on file for ${missingEvidence.join(", ")}. Pass an overrideReason (at least ${OVERRIDE_REASON_MIN_LENGTH} characters) to approve without one.`,
+          missing: missingEvidence.map(gapReasonFor),
+          requiresOverrideReason: true,
+        });
+        return;
+      }
+      overriddenComponents = missingEvidence;
+    }
+  }
 
   // Only approve a component when a document has actually been submitted.
   // "not_submitted" means no document exists — approving it would bypass
@@ -235,7 +270,11 @@ export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void
     entity: "TutorProfile",
     targetId: profile._id.toString(),
     targetName: tutorUser.name,
-    metadata: status === "rejected" ? { reason } : undefined,
+    metadata: status === "rejected"
+      ? { reason }
+      : overriddenComponents.length > 0
+        ? { overrideReason: String(overrideReason).trim(), componentsWithoutDocument: overriddenComponents }
+        : undefined,
   });
 
   await sendNotification(io, tutorUser._id.toString(), {
@@ -296,6 +335,8 @@ export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void
     await sendNotification(io, tutorUser._id.toString(), { title: "Home tuition paused", message: "Your home tuition access was paused because a verification requirement is no longer met.", type: "verification", link: "/tutor/application-status" });
   }
 
+  if (status === "approved") await safeMarkReverificationVerified(profile._id);
+
    res.status(200).json({
     success: true,
     message: `Tutor ${status} successfully`,
@@ -319,11 +360,15 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
     return;
   }
 
-  // A rejection without a reason is an opaque gate bypass. Every rejection
-  // must carry a documented reason so the tutor can remediate and auditors
-  // can see why an application was turned down.
-  if (status === "rejected" && (!reason || reason.trim().length < 8)) {
-    res.status(400).json({ success: false, message: "A rejection reason of at least 8 characters is required." });
+  // Audit T1: every bulk action, approval or rejection, must carry a written
+  // reason so it can be audited and so one call cannot silently skip a gate.
+  if (typeof reason !== "string" || reason.trim().length < OVERRIDE_REASON_MIN_LENGTH) {
+    res.status(400).json({ success: false, message: `A reason of at least ${OVERRIDE_REASON_MIN_LENGTH} characters is required for bulk verification.` });
+    return;
+  }
+
+  if (tutorIds.length > BULK_VERIFY_MAX_TUTORS) {
+    res.status(400).json({ success: false, message: `Bulk verification is limited to ${BULK_VERIFY_MAX_TUTORS} tutors per request.` });
     return;
   }
 
@@ -335,7 +380,9 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
   const io = req.app.get("io");
   const now = new Date();
 
-  const results = { approved: 0, rejected: 0, failed: 0, errors: [] as string[] };
+  const results = { approved: 0, rejected: 0, failed: 0, skipped: 0, errors: [] as string[] };
+  // Tutors left untouched because the evidence for an approval does not exist.
+  const skipped: { tutorId: string; missing: string[] }[] = [];
 
   for (const tutorId of tutorIds) {
     try {
@@ -353,26 +400,40 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
         continue;
       }
 
-      // Only approve a component when a document has actually been submitted.
-      // "not_submitted" means no document exists — approving it would bypass
-      // the entire verification gate. "not_required" (police only) means the
-      // component is not applicable and should not be touched.
-      const component = (kind: "cnic" | "degree" | "demoVideo" | "police") => {
-        const statusField = `${kind}VerificationStatus`;
-        const currentStatus = (profile as any)[statusField];
-        if (status === "approved" && currentStatus === "not_submitted") {
-          // No document was ever submitted; do not approve an empty component.
-          return;
+      // Audit T1: an approval is only valid when the evidence for every
+      // component it approves is actually on file. A tutor that lacks any is
+      // skipped whole (nothing is written) and reported, rather than being
+      // approved on status alone. A component an admin already rejected is not
+      // silently flipped to approved by a bulk call either.
+      let approvable: EvidenceComponent[] = [];
+      if (status === "approved") {
+        approvable = requiredEvidenceComponents(profile);
+        const missing: string[] = getEvidenceGaps(profile, approvable);
+        for (const kind of approvable) {
+          if ((profile as any)[`${kind}VerificationStatus`] === "rejected") missing.push(`rejected_${kind}`);
         }
+        if (missing.length > 0) {
+          skipped.push({ tutorId: String(tutorId), missing });
+          results.skipped++;
+          continue;
+        }
+      }
+
+      const component = (kind: "cnic" | "degree" | "police") => {
+        const statusField = `${kind}VerificationStatus`;
         (profile as any)[statusField] = status;
         (profile as any)[`${kind}RejectionReason`] = status === "rejected" ? (reason || "") : "";
         (profile as any)[`${kind}ReviewedAt`] = now;
       };
-      component("cnic");
-      component("degree");
-      component("demoVideo");
-      if (profile.policeVerificationStatus !== "not_required" && profile.policeVerificationStatus !== "not_submitted") {
-        component("police");
+      if (status === "approved") {
+        for (const kind of approvable) component(kind as "cnic" | "degree" | "police");
+      } else {
+        // Rejection keeps its previous scope.
+        component("cnic");
+        component("degree");
+        if (profile.policeVerificationStatus !== "not_required" && profile.policeVerificationStatus !== "not_submitted") {
+          component("police");
+        }
       }
 
       profile.verificationStatus = status;
@@ -415,7 +476,7 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
         entity: "TutorProfile",
         targetId: profile._id.toString(),
         targetName: tutorUser.name,
-        metadata: status === "rejected" ? { reason } : undefined,
+        metadata: { reason: reason.trim(), bulk: true, componentsApproved: status === "approved" ? approvable : undefined },
       });
 
       await sendNotification(io, tutorUser._id.toString(), {
@@ -476,6 +537,7 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
 
       if (status === "approved") {
         results.approved++;
+        await safeMarkReverificationVerified(profile._id);
       } else {
         results.rejected++;
       }
@@ -486,10 +548,19 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
     }
   }
 
+  await logAudit({
+    action: "tutor_bulk_verify",
+    actor: actor.name,
+    actorId: actor.id,
+    entity: "TutorProfile",
+    metadata: { status, reason: reason.trim(), requested: tutorIds.length, approved: results.approved, rejected: results.rejected, skipped: results.skipped, failed: results.failed },
+  });
+
   res.status(200).json({
     success: true,
-    message: `Bulk verification complete: ${results.approved} approved, ${results.rejected} rejected, ${results.failed} failed`,
+    message: `Bulk verification complete: ${results.approved} approved, ${results.rejected} rejected, ${results.skipped} skipped (missing documents), ${results.failed} failed`,
     results,
+    skipped,
   });
 };
 

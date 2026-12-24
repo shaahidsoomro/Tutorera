@@ -395,3 +395,35 @@ export const missingDocumentsReminderEmail = (
     ),
   };
 };
+
+/** Tutor re-verification notice / reminder (audit T1). Generic wording: lists what to provide, not why. */
+export const reverificationEmail = (
+  tutorName: string,
+  args: CtaArgs & { missingItems: string[]; dueAt?: Date; reminder?: boolean }
+) => {
+  const subject = args.reminder
+    ? "Reminder: please complete your TUTORERA profile verification"
+    : "Action required: re-verify your TUTORERA tutor profile";
+  const list = args.missingItems.length
+    ? `<ul style="color:#374151;padding-left:20px;margin:12px 0;">${args.missingItems
+        .map((item) => `<li style="margin-bottom:6px;">${escapeHtml(item)}</li>`)
+        .join("")}</ul>`
+    : "";
+  const due = args.dueAt
+    ? `<p style="color:#b91c1c;font-weight:700;">Please complete this by ${escapeHtml(
+        args.dueAt.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })
+      )}.</p>`
+    : "";
+  const innerHtml = `
+    <h2 style="color:#1a1a2e;margin:0 0 12px;">Please re-verify your tutor profile</h2>
+    <p style="color:#374151;">Hi ${escapeHtml(tutorName)},</p>
+    <p style="color:#374151;">As part of our ongoing safety checks, we need to confirm the documents on your TUTORERA tutor profile.</p>
+    ${list}
+    ${due}
+    ${trackingCta(args, "Open My Verification")}
+  `;
+  return {
+    subject,
+    html: wrap(innerHtml, subject, "Action Required", "Please confirm the documents on your TUTORERA tutor profile."),
+  };
+};

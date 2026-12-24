@@ -23,6 +23,7 @@ import { flagPendingQualificationBookings } from "../services/qualificationBooki
 import { resolveLocationReferences } from "../services/locationReference.service";
 import { resolveMarket } from "../services/market.service";
 import { syncReviewQueueForProfile } from "../services/verification.service";
+import { safeMarkReverificationSubmitted } from "../services/tutorReverification.service";
 import { syncMarketplaceAndHomeTuition } from "./tracking.controller";
 import { calculateMarketplaceFees } from "../services/pricing.service";
 import { requestSubjectEligibility, syncApprovedSubjects, findIneligibleNewSubjects, offDisciplineResponse } from "../services/subjectEligibility.service";
@@ -1192,6 +1193,7 @@ export const saveOnboardingStep = async (
     } catch (err) {
       console.error("[VerificationWorkflow] Failed to sync review queue:", err);
     }
+    await safeMarkReverificationSubmitted(updated._id);
   }
 
   // ── Tutor Application Tracking: ensure applicationId + token exist ──
