@@ -17,6 +17,7 @@ import { logAudit } from "../utils/logAudit";
 import { sendNotification, ioInstance } from "../utils/socket";
 import {
   BILLING_DISPUTE_WINDOW_DAYS,
+  BILLING_DISPUTE_APPEAL_WINDOW_DAYS,
   BILLING_DISPUTE_RESPONSE_WORKING_DAYS,
   BILLING_DISPUTE_SLA_WORKING_DAYS,
   DISPUTABLE_PAYMENT_STATES,
@@ -84,16 +85,30 @@ export function isWindowOpen(booking: IBooking, now = new Date()): boolean {
 
 // ── Amount cap ─────────────────────────────────────────────────────────────
 
-export async function refundedSoFar(bookingId: IdLike): Promise<number> {
-  const rows = await PaymentLedger.aggregate([
+export async function refundedSoFar(bookingId: IdLike, session?: mongoose.ClientSession): Promise<number> {
+  const agg = PaymentLedger.aggregate([
     { $match: { booking: new mongoose.Types.ObjectId(id(bookingId)), eventType: "payment.refunded" } },
     { $group: { _id: null, total: { $sum: "$refundAmount" } } },
   ]);
+  const rows = await (session ? agg.session(session) : agg);
   return money(rows[0]?.total ?? 0);
 }
 
 export async function disputeCap(booking: IBooking): Promise<number> {
   return Math.max(0, money(booking.studentTotal - (await refundedSoFar(booking._id))));
+}
+
+/** Outcome cap: the disputed amount AND what the ledger says is still refundable. */
+async function outcomeCap(c: ISafetyCase, booking: IBooking): Promise<number> {
+  const remaining = await disputeCap(booking);
+  return c.disputedAmount === undefined || c.disputedAmount === null ? remaining : Math.min(c.disputedAmount, remaining);
+}
+
+/** Latest moment a party may file its one appeal: appeal window after the current resolution. */
+export function appealDeadline(c: Pick<ISafetyCase, "resolution">): Date | null {
+  const at = c.resolution?.resolvedAt;
+  if (!at) return null;
+  return new Date(new Date(at).getTime() + BILLING_DISPUTE_APPEAL_WINDOW_DAYS * 86400000);
 }
 
 // ── Payout hold (compare-and-set; never touches paid/processing) ───────────
@@ -343,6 +358,11 @@ export async function submitEvidence(booking: IBooking, userId: IdLike, input: E
   return { ok: true, value: updated };
 }
 
+export function appealWindowClosed(c: Pick<ISafetyCase, "resolution">, now = new Date()): boolean {
+  const d = appealDeadline(c);
+  return !!d && now.getTime() > d.getTime();
+}
+
 /** What a party may see: both statements and attachments, never user ids / contact data / internal notes. */
 export function partyView(c: ISafetyCase, viewerSide: Side) {
   const last = (c.appeals ?? []).find((a) => a.party === viewerSide);
@@ -365,7 +385,9 @@ export function partyView(c: ISafetyCase, viewerSide: Side) {
     resolution: c.resolution
       ? { outcome: c.resolution.outcome, reason: c.resolution.reason, refundAmount: c.resolution.refundAmount, tutorAmount: c.resolution.tutorAmount, resolvedAt: c.resolution.resolvedAt }
       : null,
-    canAppeal: c.status === "resolved" && !!c.resolution && !last,
+    canAppeal: c.status === "resolved" && !!c.resolution && !last && !appealWindowClosed(c),
+    appealDeadlineAt: appealDeadline(c),
+    appealWindowDays: BILLING_DISPUTE_APPEAL_WINDOW_DAYS,
     appeals: (c.appeals ?? []).map((a) => ({ party: a.party, status: a.status, at: a.at, decisionReason: a.decisionReason })),
   };
 }
@@ -407,8 +429,58 @@ export function planOutcome(input: OutcomeInput, cap: number): Result<Plan> {
  * Records the refund decision through the existing RefundRequest path when that path can take it
  * (full amount, booking back at "confirmed", no prior RefundRequest). Otherwise returns an admin task.
  */
-async function executeRefundDecision(c: ISafetyCase, booking: IBooking, plan: Plan, adminId: IdLike): Promise<{ execution: "refund_request_created" | "admin_task" | "none"; refundRequest?: Types.ObjectId; task?: string }> {
+type RefundDecision = { execution: "refund_request_created" | "admin_task" | "none"; refundRequest?: Types.ObjectId; task?: string; settlementTask?: string; partial?: boolean };
+
+/** Idempotency key: one refund per dispute case and outcome. */
+export const refundSourceKey = (caseId: IdLike, outcome: string): string => `billing_dispute:${id(caseId)}:${outcome}`;
+
+/**
+ * refund_partial: records an APPROVED RefundRequest for the partial amount (a decision, exactly like the full
+ * path). No money moves and no ledger row is written here: finance executes the transfer externally and a second
+ * finance admin verifies it through the existing record/verify steps, which then write payment.refunded and set
+ * partially_refunded/refunded. Returns null when the case cannot be taken automatically (caller falls back to a
+ * manual_refund task).
+ */
+async function recordPartialRefundDecision(c: ISafetyCase, booking: IBooking, plan: Plan, adminId: IdLike): Promise<RefundDecision | null> {
+  const sourceKey = refundSourceKey(c._id, plan.outcome);
+  const prior = await RefundRequest.findOne({ sourceKey });
+  if (prior) {
+    // Same case+outcome already produced a refund: never create a second one.
+    if (Math.abs(prior.amount - plan.refundAmount) < 0.01) return { execution: "refund_request_created", refundRequest: prior._id as Types.ObjectId, partial: true };
+    return null;
+  }
+  const current = await Booking.findById(booking._id).select("paymentStatus studentTotal");
+  if (!current || !["confirmed", "partially_refunded"].includes(current.paymentStatus)) return null;
+  if (await RefundRequest.exists({ booking: booking._id })) return null;
+  const remaining = await disputeCap(booking);
+  const cap = Math.min(remaining, c.disputedAmount ?? remaining);
+  if (plan.refundAmount > cap + 0.001) return null;
+  try {
+    const rr = await RefundRequest.create({
+      student: booking.student, parent: booking.parent, booking: booking._id, tutor: booking.tutor,
+      amount: plan.refundAmount, reason: "other", details: `Billing dispute ${c.caseId} (partial refund)`, sourceKey,
+      status: "approved", adminNote: plan.reason.slice(0, 500), approvedBy: adminId, approvedAt: new Date(),
+    });
+    return {
+      execution: "refund_request_created", refundRequest: rr._id as Types.ObjectId, partial: true,
+      settlementTask: `Dispute ${c.caseId}: partial refund of ${plan.refundAmount} approved for booking ${id(booking._id)} (refund request ${id(rr._id)}). The gateway side is NOT automated: finance must send ${plan.refundAmount} to the student externally, then a different admin records and a second finance admin verifies the settlement evidence (refund-requests record/verify). Only that verification writes the payment.refunded ledger row and sets the booking to partially_refunded/refunded. Tutor payout stays held; no clawback.`,
+    };
+  } catch (err) {
+    if ((err as { code?: number }).code !== 11000) throw err;
+    return null;
+  }
+}
+
+async function executeRefundDecision(c: ISafetyCase, booking: IBooking, plan: Plan, adminId: IdLike): Promise<RefundDecision> {
   if (plan.refundAmount <= 0) return { execution: "none" };
+  if (plan.outcome === "refund_partial") {
+    const done = await recordPartialRefundDecision(c, booking, plan, adminId);
+    if (done) return done;
+    return {
+      execution: "admin_task",
+      task: `Refund ${plan.refundAmount} (${plan.outcome}) decided on dispute ${c.caseId} for booking ${id(booking._id)}. It could not be recorded automatically (an earlier refund request or refund exists, the booking payment state is not confirmed/partially_refunded, or the amount exceeds what is left to refund). A finance admin must execute it manually.`,
+    };
+  }
   const fullAmount = Math.abs(plan.refundAmount - booking.studentTotal) < 0.01;
   const current = await Booking.findById(booking._id).select("paymentStatus");
   const alreadyRequested = await RefundRequest.exists({ booking: booking._id });
@@ -439,6 +511,7 @@ async function applyPlan(c: ISafetyCase, booking: IBooking, plan: Plan, admin: {
   const refundExec = await executeRefundDecision(c, booking, plan, admin._id);
   const tasks: { type: string; status: string; note: string; createdAt: Date }[] = [];
   if (refundExec.task) tasks.push({ type: "manual_refund", status: "open", note: refundExec.task, createdAt: new Date() });
+  if (refundExec.settlementTask) tasks.push({ type: "refund_settlement", status: "open", note: refundExec.settlementTask, createdAt: new Date() });
   if (ctx.appeal && c.resolution?.refundRequest && plan.refundAmount < (c.resolution.refundAmount ?? 0)) {
     tasks.push({ type: "reverse_refund_request", status: "open", note: `Appeal changed the outcome on ${c.caseId}; refund request ${id(c.resolution.refundRequest)} was already created. An admin must void/adjust it. Nothing was reversed automatically.`, createdAt: new Date() });
   }
@@ -464,9 +537,15 @@ async function applyPlan(c: ISafetyCase, booking: IBooking, plan: Plan, admin: {
     actor: admin.name ?? "admin", actorId: id(admin._id), entity: "SafetyCase", targetId: id(c._id),
     metadata: { caseId: c.caseId, outcome: plan.outcome, refundAmount: plan.refundAmount, tutorAmount: plan.tutorAmount, reason: plan.reason, refundExecution: refundExec.execution, refundRequest: refundExec.refundRequest ? id(refundExec.refundRequest) : undefined, recoveryRequired: c.recoveryRequired },
   });
+  if (refundExec.partial && refundExec.refundRequest) {
+    await logAudit({
+      action: "billing_dispute_partial_refund_recorded", actor: admin.name ?? "admin", actorId: id(admin._id), entity: "RefundRequest", targetId: id(refundExec.refundRequest),
+      metadata: { caseId: c.caseId, amount: plan.refundAmount, sourceKey: refundSourceKey(c._id, plan.outcome), moneyMoved: false, ledgerWritten: false, settlement: "external_two_person" },
+    });
+  }
   if (tasks.length) await notifyAdmins("Finance follow-up on billing dispute", tasks.map((t) => t.note).join(" | "));
   await notifyBothParties(booking, `Billing dispute ${c.caseId} ${ctx.appeal ? "appeal decided" : "resolved"}`,
-    `Outcome: ${plan.outcome.replace(/_/g, " ")}${plan.refundAmount ? ` (refund ${plan.refundAmount})` : ""}. Reason: ${plan.reason}. ${ctx.appeal ? "" : "Each party may appeal once."}`);
+    `Outcome: ${plan.outcome.replace(/_/g, " ")}${plan.refundAmount ? ` (refund ${plan.refundAmount})` : ""}. Reason: ${plan.reason}.${refundExec.partial ? " The refund is approved but not yet returned; you will be told once finance has completed and verified the transfer." : ""} ${ctx.appeal ? "" : `Each party may appeal once within ${BILLING_DISPUTE_APPEAL_WINDOW_DAYS} days.`}`);
   return saved;
 }
 
@@ -484,7 +563,7 @@ export async function resolveBillingDispute(caseId: string, input: OutcomeInput,
   const booking = await Booking.findById(c.booking);
   if (!booking) return fail(404, "BOOKING_NOT_FOUND", "Booking for this dispute no longer exists.");
 
-  const plan = planOutcome(input, c.disputedAmount ?? (await disputeCap(booking)));
+  const plan = planOutcome(input, await outcomeCap(c, booking));
   if (!plan.ok) return plan;
 
   // Claim the resolution: only one admin request can move the case out of its open states.
@@ -510,15 +589,24 @@ export async function raiseAppeal(booking: IBooking, userId: IdLike, reason: unk
   if (typeof reason !== "string" || reason.trim().length < 10 || reason.length > 2000) {
     return fail(400, "REASON_REQUIRED", "Please explain your appeal (10-2000 characters).");
   }
+  const pre = await SafetyCase.findOne({ booking: booking._id, caseType: "billing_dispute", status: "resolved", resolution: { $exists: true } }).select("resolution");
+  if (pre && appealWindowClosed(pre)) {
+    const deadline = appealDeadline(pre)!;
+    return fail(409, "APPEAL_WINDOW_CLOSED",
+      `The ${BILLING_DISPUTE_APPEAL_WINDOW_DAYS}-day appeal window for this decision closed on ${deadline.toISOString().slice(0, 10)}. Please contact support: only an admin can reopen this dispute now.`,
+      { appealDeadlineAt: deadline });
+  }
   const updated = await SafetyCase.findOneAndUpdate(
-    { booking: booking._id, caseType: "billing_dispute", status: "resolved", resolution: { $exists: true }, appeals: { $not: { $elemMatch: { party: side } } } },
+    { booking: booking._id, caseType: "billing_dispute", status: "resolved", resolution: { $exists: true }, "resolution.resolvedAt": { $gte: new Date(Date.now() - BILLING_DISPUTE_APPEAL_WINDOW_DAYS * 86400000) }, appeals: { $not: { $elemMatch: { party: side } } } },
     { $push: { appeals: { party: side, by: userId, reason: reason.trim(), at: new Date(), status: "pending" } } },
     { returnDocument: "after" }
   );
   if (!updated) {
-    const c = await SafetyCase.findOne({ booking: booking._id, caseType: "billing_dispute" }).select("status appeals");
+    const c = await SafetyCase.findOne({ booking: booking._id, caseType: "billing_dispute" }).select("status appeals resolution");
     if (!c) return fail(404, "NO_DISPUTE", "There is no billing dispute on this booking.");
     if (c.status !== "resolved") return fail(409, "NOT_RESOLVED", "Only a resolved dispute can be appealed.");
+    const late = c.resolution ? appealDeadline(c) : null;
+    if (late && Date.now() > late.getTime()) return fail(409, "APPEAL_WINDOW_CLOSED", `The ${BILLING_DISPUTE_APPEAL_WINDOW_DAYS}-day appeal window for this decision closed on ${late.toISOString().slice(0, 10)}. Only an admin can reopen this dispute now.`, { appealDeadlineAt: late });
     return fail(409, "APPEAL_ALREADY_USED", "Your side has already used its one appeal.");
   }
 
@@ -558,7 +646,7 @@ export async function reviewAppeal(
 
   let plan: Plan | undefined;
   if (input.decision === "revise") {
-    const p = planOutcome({ outcome: input.outcome, reason: input.decisionReason, refundAmount: input.refundAmount }, c.disputedAmount ?? (await disputeCap(booking)));
+    const p = planOutcome({ outcome: input.outcome, reason: input.decisionReason, refundAmount: input.refundAmount }, await outcomeCap(c, booking));
     if (!p.ok) return p;
     plan = p.value;
   }

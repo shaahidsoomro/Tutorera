@@ -7,13 +7,19 @@ import Booking from "../models/Booking.model";
 import SafetyCase from "../models/SafetyCase.model";
 import {
   Result, openBillingDispute, partyOf, partyView, submitEvidence, raiseAppeal,
-  resolveBillingDispute, reviewAppeal, reopenBillingDispute,
+  resolveBillingDispute, reviewAppeal, reopenBillingDispute, appealDeadline,
 } from "../services/billingDispute.service";
 
 function send<T>(res: Response, r: Result<T>, okStatus: number, shape: (v: T) => Record<string, unknown>): void {
   if (!r.ok) { res.status(r.status).json(r.body); return; }
   res.status(okStatus).json({ success: true, ...shape(r.value) });
 }
+
+/** Admin payloads carry the computed appeal deadline for the frontend. */
+const withDeadline = (c: { toObject?: () => Record<string, unknown>; resolution?: { resolvedAt?: Date } }) => ({
+  ...(typeof c.toObject === "function" ? c.toObject() : (c as Record<string, unknown>)),
+  appealDeadlineAt: appealDeadline(c as Parameters<typeof appealDeadline>[0]),
+});
 
 const validId = (v: unknown): v is string => typeof v === "string" && mongoose.isValidObjectId(v);
 
@@ -85,10 +91,10 @@ export const listBillingDisputes = async (req: AuthRequest, res: Response): Prom
   if (req.query.recoveryRequired === "true") filter.recoveryRequired = true;
   const [cases, total] = await Promise.all([
     SafetyCase.find(filter).sort({ slaDueAt: 1 }).skip((page - 1) * limit).limit(limit)
-      .select("caseId booking status raisedByRole disputedAmount slaDueAt responseDeadlineAt recoveryRequired resolution.outcome appeals.status createdAt").lean(),
+      .select("caseId booking status raisedByRole disputedAmount slaDueAt responseDeadlineAt recoveryRequired resolution.outcome resolution.resolvedAt appeals.status createdAt").lean(),
     SafetyCase.countDocuments(filter),
   ]);
-  res.json({ success: true, total, page, pages: Math.ceil(total / limit), cases });
+  res.json({ success: true, total, page, pages: Math.ceil(total / limit), cases: cases.map((c) => ({ ...c, appealDeadlineAt: appealDeadline(c as Parameters<typeof appealDeadline>[0]) })) });
 };
 
 // @route   GET /api/admin/billing-disputes/:id   (claims.read)
@@ -97,7 +103,7 @@ export const getBillingDisputeAdmin = async (req: AuthRequest, res: Response): P
   const c = await SafetyCase.findOne({ _id: req.params.id, caseType: "billing_dispute" })
     .populate("booking", "paymentStatus payoutStatus studentTotal currency scheduledEndAt status");
   if (!c) { res.status(404).json({ success: false, message: "Billing dispute not found." }); return; }
-  res.json({ success: true, dispute: c });
+  res.json({ success: true, dispute: withDeadline(c) });
 };
 
 // @route   POST /api/admin/billing-disputes   (claims.manage)  body: bookingId, side, reason, details?, amount?
@@ -119,19 +125,19 @@ export const adminOpenBillingDispute = async (req: AuthRequest, res: Response): 
 export const resolveBillingDisputeAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
   if (!validId(req.params.id)) { res.status(404).json({ success: false, message: "Billing dispute not found." }); return; }
   const r = await resolveBillingDispute(req.params.id, { outcome: req.body?.outcome, reason: req.body?.reason, refundAmount: req.body?.refundAmount }, { _id: req.user!._id, name: req.user?.name });
-  send(res, r, 200, (c) => ({ dispute: c }));
+  send(res, r, 200, (c) => ({ dispute: withDeadline(c) }));
 };
 
 // @route   POST /api/admin/billing-disputes/:id/reopen   (claims.manage)
 export const reopenBillingDisputeAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
   if (!validId(req.params.id)) { res.status(404).json({ success: false, message: "Billing dispute not found." }); return; }
   const r = await reopenBillingDispute(req.params.id, req.body?.reason, { _id: req.user!._id, name: req.user?.name });
-  send(res, r, 200, (c) => ({ dispute: c }));
+  send(res, r, 200, (c) => ({ dispute: withDeadline(c) }));
 };
 
 // @route   POST /api/admin/billing-disputes/:id/appeal-review   (claims.manage)
 export const reviewBillingDisputeAppeal = async (req: AuthRequest, res: Response): Promise<void> => {
   if (!validId(req.params.id)) { res.status(404).json({ success: false, message: "Billing dispute not found." }); return; }
   const r = await reviewAppeal(req.params.id, req.body ?? {}, { _id: req.user!._id, name: req.user?.name });
-  send(res, r, 200, (c) => ({ dispute: c }));
+  send(res, r, 200, (c) => ({ dispute: withDeadline(c) }));
 };

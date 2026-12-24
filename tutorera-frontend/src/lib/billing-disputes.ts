@@ -52,11 +52,14 @@ export interface PartyDispute {
   statements: DisputeStatement[];
   resolution: DisputeResolution | null;
   canAppeal: boolean;
+  /** Last moment each party may file its one appeal (null until resolved). After it only an admin can reopen. */
+  appealDeadlineAt?: string | null;
+  appealWindowDays?: number;
   appeals: DisputeAppeal[];
 }
 
 export interface FinanceTask {
-  type: "manual_refund" | "adjust_payout" | "payout_recovery" | "reverse_refund_request" | "payment_verification";
+  type: "manual_refund" | "refund_settlement" | "adjust_payout" | "payout_recovery" | "reverse_refund_request" | "payment_verification";
   status: "open" | "done";
   note: string;
   createdAt: string;
@@ -74,6 +77,7 @@ export interface AdminDisputeRow {
   responseDeadlineAt?: string;
   recoveryRequired?: boolean;
   resolution?: { outcome?: DisputeOutcome };
+  appealDeadlineAt?: string | null;
   appeals?: { status: DisputeAppeal["status"] }[];
   createdAt: string;
 }
@@ -99,6 +103,7 @@ export interface AdminDispute {
   appeals?: DisputeAppeal[];
   financeTasks?: FinanceTask[];
   adminOverride?: { reason?: string; at?: string };
+  appealDeadlineAt?: string | null;
 }
 
 export const OUTCOME_LABELS: Record<DisputeOutcome, string> = {
@@ -118,6 +123,7 @@ export const STATUS_LABELS: Record<DisputeStatus, string> = {
 
 export const FINANCE_TASK_LABELS: Record<FinanceTask["type"], string> = {
   manual_refund: "Manual refund",
+  refund_settlement: "Settle partial refund (gateway side)",
   adjust_payout: "Adjust payout",
   payout_recovery: "Payout recovery",
   reverse_refund_request: "Reverse refund request",
