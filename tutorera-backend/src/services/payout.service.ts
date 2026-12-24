@@ -10,7 +10,7 @@ import { roundMoney } from "../utils/money";
 import { logAudit } from "../utils/logAudit";
 import { NotificationService } from "./notification.service";
 import { renderTransactionalEmail } from "../utils/emailBrand";
-import { RecoveryError, applyRecoveryOffsets, reverseRecoveryOffsets } from "./tutorRecovery.service";
+import { RecoveryError, activatePendingRecoveries, applyRecoveryOffsets, cancelPendingRecoveries, reverseRecoveryOffsets } from "./tutorRecovery.service";
 
 // ── Currency-qualified minimum thresholds ─────────────────────────────────────
 // Amounts are in the currency's smallest useful unit (not cents; these are
@@ -414,6 +414,8 @@ export async function markPayoutComplete(input: PayoutCompletionInput): Promise<
         },
         { session }
       );
+      // The batch is now final: receivables raised while it was processing become recoverable (idempotent).
+      await activatePendingRecoveries(payout.bookings, session);
       // Every booking must still be waiting on this batch. If one was changed meanwhile, abort the
       // whole transaction rather than pay a booking that may already have been settled.
       if (settled.modifiedCount !== payout.bookings.length) {
@@ -471,6 +473,10 @@ export async function markPayoutFailed(input: PayoutFailureInput): Promise<void>
       // Hand any recovery offsets netted into this batch back to their receivables (idempotent).
       await reverseRecoveryOffsets(payout, session, input.adminId);
 
+      // The tutor was NOT paid, so a refund receivable raised while this batch was processing would double-charge
+      // them: cancel it (audited) and put the normal payout hold back on those bookings.
+      const refundedWhileProcessing = await cancelPendingRecoveries(payout.bookings, session, `Payout batch ${input.transferRef} failed; the tutor was not paid, nothing to recover`, input.adminId);
+
       // Return only bookings that are still processing to pending. Paid bookings
       // must stay paid; held bookings must stay held. Never overwrite a terminal
       // state.
@@ -479,6 +485,14 @@ export async function markPayoutFailed(input: PayoutFailureInput): Promise<void>
         { $set: { payoutStatus: "pending", payoutNote: `Payout failed (${input.transferRef}): ${input.adminNote}` } },
         { session }
       );
+
+      if (refundedWhileProcessing.length) {
+        await Booking.updateMany(
+          { _id: { $in: refundedWhileProcessing }, payoutStatus: "pending" },
+          { $set: { payoutStatus: "held", payoutNote: `Payout failed (${input.transferRef}) after a student refund; payout held` } },
+          { session }
+        );
+      }
 
       await PaymentLedger.findByIdAndUpdate(
         payout.ledgerEntry,

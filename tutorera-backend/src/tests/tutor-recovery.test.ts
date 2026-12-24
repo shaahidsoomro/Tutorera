@@ -10,9 +10,11 @@ import TutorPayout from "../models/TutorPayout.model";
 import PaymentLedger from "../models/PaymentLedger.model";
 import AuditLog from "../models/AuditLog.model";
 import TutorRecovery from "../models/TutorRecovery.model";
-import { createPayoutRequests, markPayoutFailed } from "../services/payout.service";
+import { createPayoutRequests, initiatePayoutTransfer, markPayoutComplete, markPayoutFailed } from "../services/payout.service";
 import {
   RecoveryError,
+  activatePendingRecoveries,
+  listMyRecoveries,
   applyRecoveryOffsets,
   cancelTutorRecovery,
   createTutorRecovery,
@@ -269,6 +271,93 @@ describe("recovery netting at the next payout", () => {
     expect(await reload(rec._id)).toMatchObject({ amountRecovered: 70, status: "recovered" });
     await markPayoutFailed({ transferRef: second.transferRef, adminId: admin.id, adminNote: "Wrong account details" });
     expect(await reload(rec._id)).toMatchObject({ amountRecovered: 50, status: "partially_recovered" });
+  });
+});
+
+describe("receivable raised while the payout batch is still processing (pending_batch)", () => {
+  /** A real batch in `requested` state holding one booking, then a refund receivable for that booking. */
+  async function processingWithReceivable() {
+    const { student, tutor, admin } = await makeUsers();
+    const b = await booking(student, tutor);
+    await createPayoutRequests();
+    const batch = (await TutorPayout.findOne({ tutor: tutor._id }).lean())!;
+    expect((await Booking.findById(b._id))?.payoutStatus).toBe("processing");
+    const { recovery } = await createTutorRecovery({ bookingId: b._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: 60 });
+    const admin2 = await User.create({ name: "F2", email: `pb2-${Date.now()}-${++n}@test.com`, password: "password123", role: "admin", adminRole: "finance" });
+    return { student, tutor, admin, admin2, b, batch, recovery };
+  }
+
+  it("is created as pending_batch and is not netted by a concurrent payout scan", async () => {
+    const { student, tutor, recovery } = await processingWithReceivable();
+    expect(recovery.status).toBe("pending_batch");
+    await Promise.all([booking(student, tutor), booking(student, tutor)]);
+    await Promise.all([createPayoutRequests(), createPayoutRequests()]);
+    const second = (await TutorPayout.findOne({ tutor: tutor._id, state: "requested", grossAmount: { $exists: false } }).sort({ requestedAt: -1 }).lean())!;
+    expect(await TutorPayout.countDocuments({ tutor: tutor._id })).toBe(2);
+    expect(second.totalAmount).toBe(100); // nothing netted
+    expect(await reload(recovery._id)).toMatchObject({ status: "pending_batch", amountRecovered: 0 });
+    expect(await PaymentLedger.countDocuments({ eventType: "payout.recovery_offset" })).toBe(0);
+  });
+
+  it("becomes open when the batch completes (idempotent) and is netted from the next payout", async () => {
+    const { student, tutor, admin, admin2, batch, recovery } = await processingWithReceivable();
+    await initiatePayoutTransfer({ transferRef: batch.transferRef, adminId: admin.id, settlementReference: "BANK-TXN-0001" });
+    await markPayoutComplete({ transferRef: batch.transferRef, adminId: admin2.id, settlementReference: "BANK-TXN-0001", evidenceRef: "STATEMENT-LINE-1" });
+    expect(await reload(recovery._id)).toMatchObject({ status: "open", amountRecovered: 0, revision: 1 });
+    expect(await AuditLog.countDocuments({ action: "tutor_recovery_activated" })).toBe(1);
+
+    // Activating again (retry / duplicate) changes nothing.
+    const session = await mongoose.startSession();
+    try { await session.withTransaction(async () => { expect(await activatePendingRecoveries([recovery.booking], session)).toBe(0); }); } finally { await session.endSession(); }
+    expect(await reload(recovery._id)).toMatchObject({ status: "open", revision: 1 });
+
+    await booking(student, tutor);
+    await createPayoutRequests();
+    expect(await reload(recovery._id)).toMatchObject({ status: "partially_recovered", amountRecovered: 50 }); // gross 50 < owed 60
+  });
+
+  it("is cancelled automatically (audited, payout held again) when the batch fails: no double charge", async () => {
+    const { student, tutor, admin, b, batch, recovery } = await processingWithReceivable();
+    await markPayoutFailed({ transferRef: batch.transferRef, adminId: admin.id, adminNote: "Bank rejected the transfer" });
+    expect(await reload(recovery._id)).toMatchObject({ status: "cancelled", amountRecovered: 0 });
+    expect(await AuditLog.countDocuments({ action: "tutor_recovery_cancelled", targetId: String(recovery._id) })).toBe(1);
+    expect((await Booking.findById(b._id))?.payoutStatus).toBe("held");
+
+    // The tutor's later payouts are not reduced by the cancelled receivable.
+    await booking(student, tutor);
+    await createPayoutRequests();
+    const next = (await TutorPayout.findOne({ tutor: tutor._id, state: "requested" }).lean())!;
+    expect(next).toMatchObject({ totalAmount: 50 });
+    expect(next.recoveryOffsets ?? []).toHaveLength(0);
+    await expect(markPayoutFailed({ transferRef: batch.transferRef, adminId: admin.id, adminNote: "Failing it again" })).rejects.toMatchObject({ code: "PAYOUT_NOT_FAILABLE" });
+  });
+
+  it("activates exactly once under concurrency", async () => {
+    const { recovery } = await processingWithReceivable();
+    const runOne = async () => {
+      const session = await mongoose.startSession();
+      try { let n = 0; await session.withTransaction(async () => { n = await activatePendingRecoveries([recovery.booking], session); }); return n; } finally { await session.endSession(); }
+    };
+    const results = await Promise.all([runOne(), runOne(), runOne()]);
+    expect(results.reduce((a, c) => a + c, 0)).toBe(1);
+    expect(await reload(recovery._id)).toMatchObject({ status: "open", revision: 1 });
+    expect(await AuditLog.countDocuments({ action: "tutor_recovery_activated" })).toBe(1);
+  });
+
+  it("cannot be written off, is not stale, and shows as 'pending confirmation' (nothing owed yet) to the tutor", async () => {
+    const { tutor, admin, recovery } = await processingWithReceivable();
+    await expect(writeOffTutorRecovery({ recoveryId: recovery._id, actorId: admin._id, reason: "Trying to absorb it early" })).rejects.toMatchObject({ code: "RECOVERY_NOT_WRITABLE_OFF" });
+    await TutorRecovery.collection.updateOne({ _id: recovery._id }, { $set: { lastProgressAt: new Date(Date.now() - 200 * 86400000) } });
+    expect((await listTutorRecoveries({ page: 1, limit: 10, stale: true })).items).toHaveLength(0);
+    const list = await listTutorRecoveries({ page: 1, limit: 10 });
+    expect(list.counts).toMatchObject({ pending_batch: 1 });
+    expect((list.items[0] as any).staleRecovery).toBe(false);
+    const mine = await listMyRecoveries(tutor._id);
+    expect(mine.items[0]).toMatchObject({ status: "pending_confirmation", outstanding: 0, amountPendingConfirmation: 60 });
+    expect(mine.outstandingByCurrency).toEqual({});
+    expect(mine.pendingConfirmationByCurrency).toEqual({ USD: 60 });
+    // Admin may still cancel a receivable raised in error before the batch settles.
+    expect(await cancelTutorRecovery({ recoveryId: recovery._id, actorId: admin._id, reason: "Raised against the wrong booking" })).toMatchObject({ status: "cancelled" });
   });
 });
 

@@ -1,4 +1,4 @@
-import { Router, Response, NextFunction } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import mongoose from "mongoose";
 import { AuthRequest } from "../../types";
 import { requirePermission } from "../../middlewares/rbac.middleware";
@@ -34,6 +34,11 @@ function actorOf(req: AuthRequest, res: Response): string | null {
   return id;
 }
 
+/** Country-scoped admins (country_admin) only see recoveries of their own country; others are unscoped. */
+function authScope(req: Request | AuthRequest): string | undefined {
+  return (req as AuthRequest).countryScopeCode;
+}
+
 function sendRecoveryError(err: unknown, res: Response): boolean {
   if (err instanceof RecoveryError) {
     res.status(err.statusCode).json({ success: false, code: err.code, message: err.message });
@@ -50,7 +55,7 @@ router.get("/", requirePermission("payout.read"), async (req, res) => {
     return;
   }
   const result = await listTutorRecoveries({
-    status, tutorId, currency, stale: stale === "true", page: parseInt(page, 10) || 1, limit: parseInt(limit, 10) || 20,
+    countryCode: authScope(req), status, tutorId, currency, stale: stale === "true", page: parseInt(page, 10) || 1, limit: parseInt(limit, 10) || 20,
   });
   res.json({ success: true, ...result });
 });
@@ -60,7 +65,7 @@ router.get("/:id", requirePermission("payout.read"), async (req, res) => {
     res.status(400).json({ success: false, message: "Invalid id" });
     return;
   }
-  const recovery = await getTutorRecoveryDetail(String(req.params.id));
+  const recovery = await getTutorRecoveryDetail(String(req.params.id), authScope(req));
   if (!recovery) {
     res.status(404).json({ success: false, code: "RECOVERY_NOT_FOUND", message: "Tutor recovery not found" });
     return;
@@ -96,7 +101,7 @@ router.post("/:id/cancel", requirePermission("payment.manage"), async (req, res)
     return;
   }
   try {
-    const recovery = await cancelTutorRecovery({ recoveryId: String(req.params.id), actorId: actor, actorName: authReq.user?.name || authReq.user?.email, reason: req.body?.reason });
+    const recovery = await cancelTutorRecovery({ countryCode: authScope(authReq), recoveryId: String(req.params.id), actorId: actor, actorName: authReq.user?.name || authReq.user?.email, reason: req.body?.reason });
     res.json({ success: true, recovery: toAdminRecoveryView(recovery.toObject()) });
   } catch (err) {
     if (sendRecoveryError(err, res)) return;

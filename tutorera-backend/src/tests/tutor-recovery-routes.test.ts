@@ -35,7 +35,7 @@ async function booking(student: any, tutor: any, overrides: Record<string, unkno
   return Booking.create({
     student: student._id, tutor: tutor._id, amount: 1200, finalAgreedRate: 1200, subtotal: 1200, studentFee: 0,
     tutorFee: 240, tax: 36, studentTotal: 1200, tutorNet: 924, platformFee: 276, tutorPayout: 924, feeConfig: { version: "test" },
-    currency: "PKR", schedule: "Monday", teachingMode: "online", status: "completed", paymentStatus: "confirmed",
+    currency: "PKR", countryCode: "PK", schedule: "Monday", teachingMode: "online", status: "completed", paymentStatus: "confirmed",
     payoutStatus: "paid", payoutRequestedAt: new Date(), ...overrides,
   });
 }
@@ -154,7 +154,7 @@ describe("admin API: permissions, list, write-off, cancel", () => {
     }
     await readOnly.agent.get(ADMIN).expect(200);
     await readOnly.agent.get(`${ADMIN}/${recovery._id}`).expect(200);
-    expect((await country.agent.get(ADMIN).expect(403)).body.code).toBe("COUNTRY_SCOPE_ROUTE_UNSUPPORTED");
+    expect((await country.agent.get(ADMIN).expect(200)).body.total).toBe(1); // own-country read access
     for (const a of [support.agent, readOnly.agent, country.agent, student.agent, tutor.agent]) {
       await a.post(`${ADMIN}/${recovery._id}/write-off`).send({ reason: "Absorbing the loss, tutor gone" }).expect(403);
       await a.post(`${ADMIN}/${recovery._id}/cancel`).send({ reason: "Raised against the wrong booking" }).expect(403);
@@ -207,6 +207,37 @@ describe("admin API: permissions, list, write-off, cancel", () => {
     const cancelled = await financeOnly.agent.post(`${ADMIN}/${fresh.recovery._id}/cancel`).send({ reason: "Raised against the wrong booking" }).expect(200);
     expect(cancelled.body.recovery.status).toBe("cancelled");
     expect(await PaymentLedger.countDocuments({ eventType: "platform.absorbed_loss" })).toBe(1); // cancel writes no loss
+  });
+});
+
+describe("country-scoped admin (country_admin)", () => {
+  it("reads only own-country recoveries, gets no existence leak for others, and cannot write off", async () => {
+    const student = await signIn("student"); const tutor = await signIn("tutor");
+    const pk = await createTutorRecovery({ bookingId: (await booking(student.user, tutor.user, { countryCode: "PK" }))._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: 100 });
+    const ae = await createTutorRecovery({ bookingId: (await booking(student.user, tutor.user, { countryCode: "AE", currency: "AED" }))._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: 100 });
+    const country = await signIn("admin", { adminRole: "country_admin" });
+    const list = (await country.agent.get(ADMIN).expect(200)).body;
+    expect(list.items.map((i: any) => i._id)).toEqual([String(pk.recovery._id)]);
+    expect(list.total).toBe(1);
+    // A country_admin cannot widen scope through filters or by asking for another country.
+    expect((await country.agent.get(`${ADMIN}?countryCode=AE`).expect(403)).body.code).toBe("COUNTRY_SCOPE_DENIED");
+    expect((await country.agent.get(`${ADMIN}?tutorId=${tutor.user._id}`).expect(200)).body.items).toHaveLength(1);
+    await country.agent.get(`${ADMIN}/${pk.recovery._id}`).expect(200);
+    const missing = await country.agent.get(`${ADMIN}/${new mongoose.Types.ObjectId()}`).expect(404);
+    const foreign = await country.agent.get(`${ADMIN}/${ae.recovery._id}`).expect(404);
+    expect(foreign.body).toEqual(missing.body); // identical to a non-existent id
+    // Write-off: never (no permission, and super_admin only). Cancel: needs payment.manage.
+    await country.agent.post(`${ADMIN}/${pk.recovery._id}/write-off`).send({ reason: "Absorbing the loss, tutor gone" }).expect(403);
+    await country.agent.post(`${ADMIN}/${pk.recovery._id}/cancel`).send({ reason: "Raised against the wrong booking" }).expect(403);
+    // Even holding payment.manage, a country admin cancels only within their country and still cannot write off.
+    const privileged = await signIn("admin", { adminRole: "country_admin", perms: ["payout.read", "payment.manage"] });
+    expect((await privileged.agent.post(`${ADMIN}/${pk.recovery._id}/write-off`).send({ reason: "Absorbing the loss, tutor gone" }).expect(403)).body.code).toBe("SUPER_ADMIN_REQUIRED");
+    await privileged.agent.post(`${ADMIN}/${ae.recovery._id}/cancel`).send({ reason: "Raised against the wrong booking" }).expect(404);
+    expect(await TutorRecovery.findById(ae.recovery._id)).toMatchObject({ status: "open" });
+    await privileged.agent.post(`${ADMIN}/${pk.recovery._id}/cancel`).send({ reason: "Raised against the wrong booking" }).expect(200);
+    // Unscoped admins still see everything.
+    const fin = await signIn("admin", { adminRole: "finance" });
+    expect((await fin.agent.get(ADMIN).expect(200)).body.total).toBe(2);
   });
 });
 

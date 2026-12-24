@@ -9,11 +9,16 @@ import mongoose, { Document, Schema, Types } from "mongoose";
  * Numbers rounded to 2 dp with `roundMoney`; all arithmetic is done in integer minor units.
  */
 export type TutorRecoverySource = "refund_request" | "billing_dispute" | "guarantee_claim" | "manual";
-export type TutorRecoveryStatus = "open" | "partially_recovered" | "recovered" | "written_off" | "cancelled";
+/**
+ * pending_batch: the tutor's payout batch is still `processing` (not final). The receivable is NOT eligible for
+ * netting; it becomes `open` when the batch completes, or `cancelled` if the batch fails (the tutor was not paid).
+ */
+export type TutorRecoveryStatus = "pending_batch" | "open" | "partially_recovered" | "recovered" | "written_off" | "cancelled";
 export type TutorRecoveryHistoryAction =
   | "created"
   | "offset_applied"
   | "offset_reversed"
+  | "activated"
   | "written_off"
   | "cancelled";
 
@@ -35,6 +40,8 @@ export interface ITutorRecovery extends Document {
   source: TutorRecoverySource;
   sourceId: Types.ObjectId;
   currency: string;
+  /** Booking country at creation; scopes country_admin reads. */
+  countryCode?: string;
   amountOwed: number;
   amountRecovered: number;
   amountWrittenOff: number;
@@ -54,7 +61,7 @@ export interface ITutorRecovery extends Document {
 const historySchema = new Schema<ITutorRecoveryHistory>(
   {
     at: { type: Date, required: true },
-    action: { type: String, enum: ["created", "offset_applied", "offset_reversed", "written_off", "cancelled"], required: true },
+    action: { type: String, enum: ["created", "offset_applied", "offset_reversed", "activated", "written_off", "cancelled"], required: true },
     amount: { type: Number, min: 0 },
     payout: { type: Schema.Types.ObjectId, ref: "TutorPayout" },
     transferRef: { type: String },
@@ -71,10 +78,11 @@ const tutorRecoverySchema = new Schema<ITutorRecovery>(
     source: { type: String, enum: ["refund_request", "billing_dispute", "guarantee_claim", "manual"], required: true },
     sourceId: { type: Schema.Types.ObjectId, required: true },
     currency: { type: String, required: true, uppercase: true, trim: true },
+    countryCode: { type: String, uppercase: true, trim: true, index: true },
     amountOwed: { type: Number, required: true, min: 0.01 },
     amountRecovered: { type: Number, default: 0, min: 0 },
     amountWrittenOff: { type: Number, default: 0, min: 0 },
-    status: { type: String, enum: ["open", "partially_recovered", "recovered", "written_off", "cancelled"], default: "open" },
+    status: { type: String, enum: ["pending_batch", "open", "partially_recovered", "recovered", "written_off", "cancelled"], default: "open" },
     revision: { type: Number, default: 0 },
     lastProgressAt: { type: Date, required: true },
     writeOffReason: { type: String, trim: true, maxlength: 1000 },

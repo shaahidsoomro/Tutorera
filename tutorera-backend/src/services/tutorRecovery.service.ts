@@ -79,7 +79,7 @@ export async function createTutorRecovery(input: CreateTutorRecoveryInput): Prom
   const bookingId = oid(input.bookingId);
   const sourceId = oid(input.sourceId);
 
-  const booking = await Booking.findById(bookingId).select("tutor studentTotal currency payoutStatus").session(session ?? null);
+  const booking = await Booking.findById(bookingId).select("tutor studentTotal currency countryCode payoutStatus").session(session ?? null);
   if (!booking) throw new RecoveryError(404, "BOOKING_NOT_FOUND", "Booking not found");
 
   const existing = await TutorRecovery.findOne({ source: input.source, sourceId }).session(session ?? null);
@@ -113,10 +113,12 @@ export async function createTutorRecovery(input: CreateTutorRecoveryInput): Prom
     source: input.source,
     sourceId,
     currency,
+    countryCode: booking.countryCode || undefined,
     amountOwed: fromCents(owedC),
     amountRecovered: 0,
     amountWrittenOff: 0,
-    status: "open" as const,
+    // A payout still `processing` is not final: it may fail and hand the money back. Not recoverable until it completes.
+    status: (booking.payoutStatus === "processing" ? "pending_batch" : "open") as "pending_batch" | "open",
     revision: 0,
     lastProgressAt: now,
     createdBy,
@@ -306,6 +308,8 @@ async function hasInFlightOffset(recoveryId: Types.ObjectId, session: mongoose.C
 }
 
 export interface RecoveryActionInput {
+  /** Set for country-scoped admins: out-of-scope recoveries are reported as not found. */
+  countryCode?: string;
   recoveryId: Id;
   actorId: Id;
   actorName?: string;
@@ -325,7 +329,7 @@ export async function writeOffTutorRecovery(input: RecoveryActionInput): Promise
     let out: ITutorRecovery | null = null;
     await session.withTransaction(async () => {
       const recovery = await TutorRecovery.findById(input.recoveryId).session(session);
-      if (!recovery) throw new RecoveryError(404, "RECOVERY_NOT_FOUND", "Tutor recovery not found");
+      if (!recovery || (input.countryCode && recovery.countryCode !== input.countryCode.toUpperCase())) throw new RecoveryError(404, "RECOVERY_NOT_FOUND", "Tutor recovery not found");
       if (!LIVE_STATUSES.includes(recovery.status)) {
         throw new RecoveryError(409, "RECOVERY_NOT_WRITABLE_OFF", `A ${recovery.status} recovery cannot be written off`);
       }
@@ -389,8 +393,8 @@ export async function cancelTutorRecovery(input: RecoveryActionInput): Promise<I
     let out: ITutorRecovery | null = null;
     await session.withTransaction(async () => {
       const recovery = await TutorRecovery.findById(input.recoveryId).session(session);
-      if (!recovery) throw new RecoveryError(404, "RECOVERY_NOT_FOUND", "Tutor recovery not found");
-      if (recovery.status !== "open" || recovery.amountRecovered !== 0 || recovery.amountWrittenOff !== 0) {
+      if (!recovery || (input.countryCode && recovery.countryCode !== input.countryCode.toUpperCase())) throw new RecoveryError(404, "RECOVERY_NOT_FOUND", "Tutor recovery not found");
+      if (!["open", "pending_batch"].includes(recovery.status) || recovery.amountRecovered !== 0 || recovery.amountWrittenOff !== 0) {
         throw new RecoveryError(409, "RECOVERY_NOT_CANCELLABLE", "Only an open recovery with nothing recovered can be cancelled");
       }
       if (await hasInFlightOffset(recovery._id as Types.ObjectId, session)) {
@@ -398,7 +402,7 @@ export async function cancelTutorRecovery(input: RecoveryActionInput): Promise<I
       }
       const now = new Date();
       const updated = await TutorRecovery.findOneAndUpdate(
-        { _id: recovery._id, revision: recovery.revision, status: "open", amountRecovered: 0, amountWrittenOff: 0 },
+        { _id: recovery._id, revision: recovery.revision, status: { $in: ["open", "pending_batch"] }, amountRecovered: 0, amountWrittenOff: 0 },
         {
           $set: { status: "cancelled", cancelReason: reason },
           $inc: { revision: 1 },
@@ -429,10 +433,10 @@ export async function cancelTutorRecovery(input: RecoveryActionInput): Promise<I
  * only when nothing has been recovered; otherwise leaves it for finance and reports false.
  */
 export async function cancelUnsettledRecovery(source: TutorRecoverySource, sourceId: Id, session: mongoose.ClientSession, note: string): Promise<boolean> {
-  const recovery = await TutorRecovery.findOne({ source, sourceId: oid(sourceId), status: "open", amountRecovered: 0, amountWrittenOff: 0 }).session(session);
+  const recovery = await TutorRecovery.findOne({ source, sourceId: oid(sourceId), status: { $in: ["open", "pending_batch"] }, amountRecovered: 0, amountWrittenOff: 0 }).session(session);
   if (!recovery) return false;
   const updated = await TutorRecovery.findOneAndUpdate(
-    { _id: recovery._id, revision: recovery.revision, status: "open", amountRecovered: 0 },
+    { _id: recovery._id, revision: recovery.revision, status: { $in: ["open", "pending_batch"] }, amountRecovered: 0 },
     { $set: { status: "cancelled", cancelReason: note }, $inc: { revision: 1 }, $push: { history: { at: new Date(), action: "cancelled", note } } },
     { returnDocument: "after", session }
   );
@@ -441,12 +445,60 @@ export async function cancelUnsettledRecovery(source: TutorRecoverySource, sourc
   return true;
 }
 
+// ───────────────── pending_batch transitions (batch completion / failure) ─────────────────
+
+/**
+ * A payout batch (or booking-level payout) completed: its bookings' `pending_batch` receivables become `open`
+ * (eligible for netting). Idempotent: only `pending_batch` rows move, each guarded by its revision, so a repeat
+ * call or a retried transaction changes nothing. Runs inside the completion transaction.
+ */
+export async function activatePendingRecoveries(bookingIds: Id[], session: mongoose.ClientSession): Promise<number> {
+  const pending = await TutorRecovery.find({ booking: { $in: bookingIds.map(oid) }, status: "pending_batch" }).session(session);
+  let n = 0;
+  const now = new Date();
+  for (const recovery of pending) {
+    const updated = await TutorRecovery.findOneAndUpdate(
+      { _id: recovery._id, revision: recovery.revision, status: "pending_batch" },
+      { $set: { status: "open", lastProgressAt: now }, $inc: { revision: 1 }, $push: { history: { at: now, action: "activated", note: "Payout batch completed; receivable is now recoverable" } } },
+      { returnDocument: "after", session }
+    );
+    if (!updated) continue; // another transaction moved it first
+    await logAudit({ action: "tutor_recovery_activated", entity: "TutorRecovery", targetId: String(recovery._id), metadata: { booking: String(recovery.booking), amountOwed: recovery.amountOwed } }, session);
+    n++;
+  }
+  return n;
+}
+
+/**
+ * A payout batch failed: the tutor was not paid and the platform got the money back, so recovering the refund would
+ * double-charge them. Their `pending_batch` receivables are cancelled (audited). Returns the affected booking ids so
+ * the caller can re-apply the normal payout hold.
+ */
+export async function cancelPendingRecoveries(bookingIds: Id[], session: mongoose.ClientSession, reason: string, actorId?: Id): Promise<Types.ObjectId[]> {
+  const pending = await TutorRecovery.find({ booking: { $in: bookingIds.map(oid) }, status: "pending_batch" }).session(session);
+  const affected: Types.ObjectId[] = [];
+  const now = new Date();
+  for (const recovery of pending) {
+    const updated = await TutorRecovery.findOneAndUpdate(
+      { _id: recovery._id, revision: recovery.revision, status: "pending_batch" },
+      { $set: { status: "cancelled", cancelReason: reason }, $inc: { revision: 1 }, $push: { history: { at: now, action: "cancelled", actor: actorId ? oid(actorId) : undefined, note: reason } } },
+      { returnDocument: "after", session }
+    );
+    if (!updated) continue;
+    await logAudit({ action: "tutor_recovery_cancelled", actorId: actorId ? String(actorId) : undefined, entity: "TutorRecovery", targetId: String(recovery._id), metadata: { reason, automatic: true, booking: String(recovery.booking) } }, session);
+    affected.push(recovery.booking as Types.ObjectId);
+  }
+  return affected;
+}
+
 // ───────────────────────────── Reads ─────────────────────────────
 
 export interface ListRecoveriesFilter {
   status?: string;
   tutorId?: string;
   currency?: string;
+  /** Set for country-scoped admins: only recoveries of this booking country are visible. */
+  countryCode?: string;
   stale?: boolean;
   page: number;
   limit: number;
@@ -474,20 +526,26 @@ export async function listTutorRecoveries(filters: ListRecoveriesFilter) {
   if (filters.status && filters.status !== "all") query.status = filters.status;
   if (filters.tutorId) query.tutor = new mongoose.Types.ObjectId(filters.tutorId);
   if (filters.currency) query.currency = filters.currency.toUpperCase();
+  if (filters.countryCode) query.countryCode = filters.countryCode.toUpperCase();
   if (filters.stale) {
     query.status = { $in: LIVE_STATUSES };
     query.lastProgressAt = { $lt: staleCutoff() };
   }
-  const [items, total] = await Promise.all([
+  const { status: _status, lastProgressAt: _lp, ...scope } = query;
+  const [items, total, countRows] = await Promise.all([
     TutorRecovery.find(query).select("-history").populate("tutor", "name email").sort({ createdAt: 1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
     TutorRecovery.countDocuments(query),
+    TutorRecovery.aggregate([{ $match: scope }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
   ]);
-  return { items: items.map((i) => toAdminRecoveryView(i as unknown as Lean & typeof i)), total, page, pages: Math.ceil(total / limit) };
+  const counts: Record<string, number> = {};
+  for (const row of countRows) counts[row._id] = row.n;
+  return { items: items.map((i) => toAdminRecoveryView(i as unknown as Lean & typeof i)), total, page, pages: Math.ceil(total / limit), counts };
 }
 
-export async function getTutorRecoveryDetail(id: string) {
+export async function getTutorRecoveryDetail(id: string, countryCode?: string) {
   const recovery = await TutorRecovery.findById(id).populate("tutor", "name email").lean();
-  if (!recovery) return null;
+  // Out-of-scope rows look exactly like missing ones (no existence leak).
+  if (!recovery || (countryCode && recovery.countryCode !== countryCode.toUpperCase())) return null;
   return toAdminRecoveryView(recovery as unknown as Lean & typeof recovery);
 }
 
@@ -505,18 +563,23 @@ export async function listMyRecoveries(tutorId: Id) {
     amountOwed: r.amountOwed,
     amountRecovered: r.amountRecovered,
     amountWrittenOff: r.amountWrittenOff,
-    outstanding: outstandingAmount(r),
-    status: r.status,
+    // pending_batch: the payout it relates to is not final yet, so nothing is owed for now.
+    outstanding: r.status === "pending_batch" ? 0 : outstandingAmount(r),
+    ...(r.status === "pending_batch" ? { amountPendingConfirmation: r.amountOwed } : {}),
+    status: r.status === "pending_batch" ? "pending_confirmation" : r.status,
     createdAt: r.createdAt,
     offsets: r.history
       .filter((h) => h.action === "offset_applied" || h.action === "offset_reversed")
       .map((h) => ({ type: h.action === "offset_applied" ? "applied" : "reversed", amount: h.amount, transferRef: h.transferRef, at: h.at })),
   }));
   const outstandingByCurrency: Record<string, number> = {};
+  const pendingConfirmationByCurrency: Record<string, number> = {};
   for (const item of items) {
-    if (LIVE_STATUSES.includes(item.status)) {
+    if (item.status === "pending_confirmation") {
+      pendingConfirmationByCurrency[item.currency] = fromCents(toCents(pendingConfirmationByCurrency[item.currency] ?? 0) + toCents(item.amountOwed));
+    } else if (LIVE_STATUSES.includes(item.status as TutorRecoveryStatus)) {
       outstandingByCurrency[item.currency] = fromCents(toCents(outstandingByCurrency[item.currency] ?? 0) + toCents(item.outstanding));
     }
   }
-  return { items, outstandingByCurrency };
+  return { items, outstandingByCurrency, pendingConfirmationByCurrency };
 }
