@@ -1121,7 +1121,7 @@ export const updateBookingStatus = async (
 
    // ── Trigger referral credit when admin marks booking as completed ──
    if (status === "completed" && previousStatus !== "completed" && booking.isFirstSession) {
-     await creditReferrerOnFirstBooking(booking.student.toString());
+     await creditReferrerOnFirstBooking(String((booking.student as any)?._id ?? booking.student));
    }
 
   // The lifecycle worker sends one delayed, idempotent review invitation
@@ -1136,13 +1136,13 @@ export const updateBookingStatus = async (
   };
 
   if (statusMessages[status]) {
-    await sendNotification(io, booking.student.toString(), {
+    await sendNotification(io, String((booking.student as any)?._id ?? booking.student), {
       title: "📅 Booking Update",
       message: statusMessages[status],
       type: "booking",
       link: "/dashboard",
     });
-    await sendNotification(io, booking.tutor.toString(), {
+    await sendNotification(io, String((booking.tutor as any)?._id ?? booking.tutor), {
       title: "📅 Booking Update",
       message: statusMessages[status],
       type: "booking",
