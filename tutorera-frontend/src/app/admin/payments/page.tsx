@@ -19,6 +19,7 @@ const PAYMENT_TRANSITIONS: Record<string, string[]> = {
 
 interface Booking {
   _id: string;
+  paymentConfirmationRequest?: { requestedBy: string; requestedAt: string; evidenceReference: string; note: string } | null;
   student: { name: string; email: string; phone: string; };
   tutor: { name: string; email: string; phone: string; };
   amount: number;
@@ -64,18 +65,42 @@ function PaymentsContent() {
   const updatePayment = async (id: string, paymentStatus: string) => {
     setUpdating(id);
     try {
-      await api.patch(`/admin/bookings/${id}/payment`, {
+      const res = await api.patch(`/admin/bookings/${id}/payment`, {
         paymentStatus,
         paymentNote: note[id] || "",
         // Confirmation is only accepted against a settlement the payment
         // provider already recorded for this booking.
         ...(paymentStatus === "confirmed" ? { paymentEvidenceReference: (evidence[id] || "").trim() } : {}),
       });
+      if (res.status === 202) {
+        // Confirmation is recorded but not applied: a second finance user must approve it.
+        setBookings(prev => prev.map(b => b._id === id ? { ...b, paymentConfirmationRequest: res.data.booking?.paymentConfirmationRequest ?? null } : b));
+        setSelectedStatus(prev => { const next = { ...prev }; delete next[id]; return next; });
+        showSuccess("Sent to a second finance user for review. It is not confirmed until they approve it.");
+        return;
+      }
       setBookings(prev => prev.map(b => b._id === id ? { ...b, paymentStatus } : b));
       setSelectedStatus(prev => { const next = { ...prev }; delete next[id]; return next; });
       showSuccess("Payment status updated.");
     } catch {
       showError("Update failed.");
+    } finally {
+      setUpdating(null);
+    }
+  };
+
+  const reviewConfirmation = async (id: string, decision: "approve" | "reject") => {
+    setUpdating(id);
+    try {
+      const res = await api.post(`/admin/bookings/${id}/payment/confirmation/review`, {
+        decision,
+        note: note[id] || "",
+      });
+      const updated = res.data.booking;
+      setBookings(prev => prev.map(b => b._id === id ? { ...b, paymentStatus: updated?.paymentStatus ?? b.paymentStatus, paymentConfirmationRequest: null } : b));
+      showSuccess(decision === "approve" ? "Payment confirmed by second reviewer." : "Confirmation rejected.");
+    } catch {
+      showError("Review failed. Another finance user may need to review, or the confirmation changed.");
     } finally {
       setUpdating(null);
     }
@@ -242,10 +267,33 @@ function PaymentsContent() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       {activeTab === "payments" ? (
                         <>
+                          {booking.paymentConfirmationRequest && (
+                            booking.paymentConfirmationRequest.requestedBy === user?._id ? (
+                              <span style={{ fontSize: '0.8rem', color: C.accent }}>Awaiting a second finance user's review</span>
+                            ) : (
+                              <>
+                                <span style={{ fontSize: '0.8rem', color: C.accent }}>Confirmation requested. Review it (note required):</span>
+                                <button
+                                  type="button"
+                                  onClick={() => reviewConfirmation(booking._id, "approve")}
+                                  disabled={updating === booking._id || !canManagePayments || (note[booking._id] || "").trim().length < 8}
+                                  style={{ padding: '0.5rem', backgroundColor: C.accent, color: UI_COLORS.surface, border: 'none', borderRadius: '0.4rem', cursor: 'pointer', fontSize: '0.8rem', fontWeight: '600' }}>
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => reviewConfirmation(booking._id, "reject")}
+                                  disabled={updating === booking._id || !canManagePayments || (note[booking._id] || "").trim().length < 8}
+                                  style={{ padding: '0.5rem', border: `1px solid ${UI_COLORS.border}`, borderRadius: '0.4rem', cursor: 'pointer', fontSize: '0.8rem', backgroundColor: UI_COLORS.surface }}>
+                                  Reject
+                                </button>
+                              </>
+                            )
+                          )}
                           <select
                             title="Payment status"
                             value={selectedStatus[booking._id] || booking.paymentStatus}
-                            disabled={!canManagePayments}
+                            disabled={!canManagePayments || !!booking.paymentConfirmationRequest}
                             onChange={e => {
                               const nextStatus = e.target.value;
                               const allowed = PAYMENT_TRANSITIONS[booking.paymentStatus] || [];
@@ -278,7 +326,7 @@ function PaymentsContent() {
                           <button
                             type="button"
                             onClick={() => updatePayment(booking._id, selectedStatus[booking._id] || booking.paymentStatus)}
-                            disabled={updating === booking._id || !canManagePayments || !selectedStatus[booking._id] || (note[booking._id] || "").trim().length < 8 || (selectedStatus[booking._id] === "confirmed" && (evidence[booking._id] || "").trim().length < 8)}
+                            disabled={updating === booking._id || !canManagePayments || !!booking.paymentConfirmationRequest || !selectedStatus[booking._id] || (note[booking._id] || "").trim().length < 8 || (selectedStatus[booking._id] === "confirmed" && (evidence[booking._id] || "").trim().length < 8)}
                             style={{ padding: '0.5rem', backgroundColor: updating === booking._id ? UI_COLORS.accentBright : C.accent, color: UI_COLORS.surface, border: 'none', borderRadius: '0.4rem', cursor: 'pointer', fontSize: '0.8rem', fontWeight: '600' }}>
                             {updating === booking._id ? "Saving..." : "Update Payment"}
                           </button>

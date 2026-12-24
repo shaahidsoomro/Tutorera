@@ -11,6 +11,7 @@ import {
   toggleUserStatus,
   getAllBookings,
   updatePaymentStatus,
+  reviewPaymentConfirmation,
   verifyExternalPayout,
   getAllContacts,
   updateContactStatus,
@@ -50,7 +51,7 @@ import { requirePermission } from "../middlewares/rbac.middleware";
 import { enforceCountryScope } from "../middlewares/countryScope.middleware";
 import { validate as validateGuarantee, updateClaimStatusSchema } from "../validators/guarantee.validator";
 import { validate as validateBooking } from "../validators/booking.validator";
-import { updateAdminPaymentSchema } from "../validators/adminFinance.validator";
+import { updateAdminPaymentSchema, reviewPaymentConfirmationSchema } from "../validators/adminFinance.validator";
 import { getMarketplaceAnalytics, getMarketplaceOfferDetail, listMarketplaceOffers, listMarketplaceRequests } from "../controllers/marketplaceAdmin.controller";
 import { getRequestModerationHistory, moderateRequest } from "../controllers/requestModeration.controller";
 import { enforceAccountAction, getAccountEnforcementHistory } from "../controllers/accountModeration.controller";
@@ -230,6 +231,7 @@ router.get("/users", requirePermission("users.read"), getAllUsers);
 router.patch("/users/:id/status", requirePermission("users.manage"), toggleUserStatus);
 router.get("/bookings", requirePermission("bookings.read"), getAllBookings);
 router.patch("/bookings/:id/payment", validateBooking(updateAdminPaymentSchema), updatePaymentStatus);
+router.post("/bookings/:id/payment/confirmation/review", requirePermission("payment.manage"), validateBooking(reviewPaymentConfirmationSchema), reviewPaymentConfirmation);
 router.post("/bookings/:id/payout/verify", requirePermission("payout.process"), verifyExternalPayout);
 router.get("/contacts", requirePermission("student.read"), getAllContacts);
 router.patch("/contacts/:id", requirePermission("student.read"), updateContactStatus);
