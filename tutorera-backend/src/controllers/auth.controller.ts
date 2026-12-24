@@ -261,13 +261,23 @@ export const googleAuth = async (req: Request, res: Response): Promise<void> => 
   // 1. Existing user linked to this Google account
   let user = await User.findOne({ googleId });
 
-  // 2. Existing local account with the same email — link it
+  // 2. Never silently link a Google identity to an existing local account.
+  // Email ownership alone is not proof that the person completing this OAuth
+  // flow controls the local credentials; otherwise an attacker can pre-register
+  // another person's email and take over the account when that person signs in
+  // with Google. Linking must happen through an authenticated account-linking
+  // flow (or the user must sign in locally first).
   if (!user) {
     user = await User.findOne({ email });
     if (user) {
-      user.googleId = googleId;
-      if (!user.avatar) user.avatar = picture || "";
-      await user.save();
+      if (user.googleId !== googleId) {
+        res.status(409).json({
+          success: false,
+          code: "GOOGLE_ACCOUNT_LINK_REQUIRED",
+          message: "This email already has an account. Sign in with your existing credentials before linking Google.",
+        });
+        return;
+      }
     }
   }
 
@@ -547,7 +557,15 @@ export const logout = async (req: AuthRequest, res: Response): Promise<void> => 
 // @route   GET /api/auth/me
 export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
   const user = await User.findById(req.user?._id);
-  res.status(200).json({ success: true, user });
+  if (!user) {
+    res.status(401).json({ success: false, message: "User no longer exists" });
+    return;
+  }
+  // Re-issue the current session token so clients that restored an httpOnly
+  // cookie after a page reload can authenticate Socket.IO without storing a
+  // long-lived token in localStorage.
+  const token = generateToken(user._id.toString(), user.role);
+  res.status(200).json({ success: true, user, token });
 };
 
 // @desc    Update personal info

@@ -89,10 +89,22 @@ describe("Fix 3 — registration market integrity", () => {
   it("retains an existing user's original country when they sign in from another market", async () => {
     const existing = register("PK");
     await request(app).post("/api/v1/auth/register").send(existing).expect(201);
+    // Google sign-in never auto-links a local account by email (account-takeover
+    // hardening), so the Google identity must already be linked to this user.
+    await User.updateOne({ email: existing.email }, { $set: { googleId: `google-sub-${existing.email}` } });
     const response = await request(app).post("/api/v1/auth/google")
       .send({ idToken: googleIdToken(existing.email), role: "student", countryCode: "GB" }).expect(200);
     expect(response.body.user.countryCode).toBe("PK");
     expect((await User.findOne({ email: existing.email }))?.currency).toBe("PKR");
+  });
+
+  it("refuses to silently link a Google identity to an existing local account", async () => {
+    const existing = register("PK");
+    await request(app).post("/api/v1/auth/register").send(existing).expect(201);
+    const response = await request(app).post("/api/v1/auth/google")
+      .send({ idToken: googleIdToken(existing.email), role: "student", countryCode: "GB" }).expect(409);
+    expect(response.body.code).toBe("GOOGLE_ACCOUNT_LINK_REQUIRED");
+    expect((await User.findOne({ email: existing.email }))?.googleId).toBeFalsy();
   });
 
   it("cannot select a tutor role after market administrators disable tutor registrations", async () => {
