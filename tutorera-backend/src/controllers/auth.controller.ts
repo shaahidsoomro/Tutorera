@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import User from "../models/User.model";
 import { logAudit } from "../utils/logAudit";
-import { sendTokenResponse, generateToken } from "../utils/generateToken";
+import { sendTokenResponse, generateToken, authCookieAttributes } from "../utils/generateToken";
 import { AuthRequest } from "../types";
 import crypto from "crypto";
 import { NotificationService } from "../services/notification.service";
@@ -561,13 +561,40 @@ export const selectRole = async (req: AuthRequest, res: Response): Promise<void>
 
 // @desc    Logout user
 // @route   POST /api/auth/logout
-export const logout = async (req: AuthRequest, res: Response): Promise<void> => {
-  // Revoke all existing sessions/tokens issued before logout so a stolen
-  // token cannot keep working after the user has logged out.
-  if (req.user?._id) {
-    await User.findByIdAndUpdate(req.user._id, { sessionInvalidBefore: new Date() });
+// Deliberately NOT behind `protect`: a user whose session is expired, revoked, deactivated or in a
+// restricted state must still be able to drop the httpOnly cookie (which JavaScript cannot delete).
+// The cookie is therefore always cleared, with the attributes it was set with, whatever the body
+// or token state. Sessions are revoked server-side when the token is genuine and unexpired.
+export const logout = async (req: Request, res: Response): Promise<void> => {
+  let revocationFailed = false;
+  const header = req.headers.authorization;
+  const token = header?.startsWith("Bearer") ? header.split(" ")[1] : req.cookies?.token;
+
+  if (token && process.env.JWT_SECRET) {
+    let userId: string | undefined;
+    try {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] }) as { id?: string };
+      userId = typeof decoded?.id === "string" ? decoded.id : undefined;
+    } catch {
+      // Expired, malformed or forged: there is no live session to revoke.
+    }
+    if (userId) {
+      try {
+        // Revokes every token issued up to now, so a stolen copy stops working too.
+        await User.findByIdAndUpdate(userId, { sessionInvalidBefore: new Date() });
+      } catch (err) {
+        revocationFailed = true;
+        console.error("Logout: failed to revoke sessions:", err);
+      }
+    }
   }
-  res.cookie("token", "", { expires: new Date(0), httpOnly: true });
+
+  res.clearCookie("token", authCookieAttributes());
+  if (revocationFailed) {
+    // The cookie is gone, but the token is still valid server-side: tell the client to retry.
+    res.status(500).json({ success: false, message: "Could not fully end the session. Please try again." });
+    return;
+  }
   res.status(200).json({ success: true, message: "Logged out successfully" });
 };
 
