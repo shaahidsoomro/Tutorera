@@ -29,6 +29,7 @@ import ScheduledJobRun from "../models/ScheduledJobRun.model";
 import { JOB_SCHEDULES } from "../config/scheduledJobs";
 import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
 import { sumMoney, roundMoney } from "../utils/money";
+import { safetyCaseActionLabel } from "../config/safetyCaseActions";
 import { recordSafetyCaseRefundDecision, SafetyRefundDecision } from "../services/safetyCaseRefund.service";
 import {
   SAFETY_CATEGORIES, SAFETY_SEVERITIES, SAFETY_STATUSES, SAFETY_STATUS_TRANSITIONS, isObjectIdString,
@@ -673,7 +674,15 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
   }
 
   safetyCase.status = "resolved";
-  safetyCase.actionTaken = actionTaken || "none";
+  // A refund decision always goes through the refund workflow and is "pending settlement" until the
+  // RefundRequest is verified (legacy clients may still send "refund_processed").
+  const refundActions = ["refund_processed", "refund_pending_settlement"];
+  const wantsRefund = paymentAction === "refund" || actionTaken === "refund_pending_settlement";
+  if (actionTaken === "refund_pending_settlement" && !safetyCase.booking) {
+    res.status(400).json({ success: false, message: "A refund decision requires a safety case linked to a booking." });
+    return;
+  }
+  safetyCase.actionTaken = wantsRefund && safetyCase.booking && refundActions.includes(actionTaken) ? "refund_pending_settlement" : (actionTaken || "none");
   safetyCase.resolutionSummary = resolutionSummary.trim();
   safetyCase.resolvedAt = new Date();
   safetyCase.assignedOfficer = req.user?._id;
@@ -686,7 +695,7 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
       refundDecision = undefined;
       // Finance first, so the case record carries the refund tasks. Recomputed on every
       // transaction attempt (a retry must not duplicate tasks or lose the field writes).
-      if (safetyCase.booking && paymentAction === "refund") {
+      if (safetyCase.booking && wantsRefund) {
         const refundBookingId = (safetyCase.booking as any)._id ?? safetyCase.booking;
         refundDecision = await recordSafetyCaseRefundDecision(safetyCase, refundBookingId, req.user?._id, resolutionSummary.trim(), session);
       }
@@ -752,7 +761,7 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
         actorId: req.user?._id?.toString(),
         entity: "SafetyCase",
         targetId: safetyCase._id.toString(),
-        metadata: { actionTaken, paymentAction: paymentAction ?? null, refundExecution: refundDecision?.execution ?? null, refundRequest: refundDecision?.refundRequest?.toString() ?? null },
+        metadata: { actionTaken: safetyCase.actionTaken, actionLabel: safetyCaseActionLabel(safetyCase.actionTaken), paymentAction: paymentAction ?? null, refundExecution: refundDecision?.execution ?? null, refundRequest: refundDecision?.refundRequest?.toString() ?? null },
       }, session);
     });
   } finally {

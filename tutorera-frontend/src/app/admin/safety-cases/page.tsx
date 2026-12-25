@@ -11,6 +11,18 @@ import api from "@/lib/axios";
 import { showSuccess, showError } from "@/lib/toast";
 import { UI_COLORS, STATUS_COLORS, TEXT_COLORS } from "@/lib/brand";
 
+// Stored values are never renamed; both refund values must display correctly.
+// "refund_processed" is also the legacy value on rows written before settlement was tracked.
+const SAFETY_ACTION_LABELS: Record<string, string> = {
+  warning_issued: "Formal warning issued",
+  account_suspended: "Account suspended",
+  account_banned: "Account banned",
+  refund_pending_settlement: "Refund approved - awaiting settlement",
+  refund_processed: "Refund settled",
+  none: "No action",
+};
+const safetyActionLabel = (action?: string): string => (action && SAFETY_ACTION_LABELS[action]) || action || "No action";
+
 interface SafetyCaseItem {
   _id: string;
   caseId: string;
@@ -78,6 +90,8 @@ function SafetyCasesContent() {
       await api.post(`/admin/safety/cases/${selectedCase._id}/resolve`, {
         actionTaken: resolutionAction,
         resolutionSummary,
+        // The refund option queues an approved refund request for finance; it does not move money.
+        ...(resolutionAction === "refund_pending_settlement" ? { paymentAction: "refund" } : {}),
       });
       showSuccess(`Safety case ${selectedCase.caseId} resolved.`);
       setSelectedCase(null);
@@ -222,6 +236,9 @@ function SafetyCasesContent() {
                     <span>Reporter: <strong>{c.reporter?.name || "System Automated Flag"}</strong></span>
                     <span>Created: <strong>{new Date(c.createdAt).toLocaleDateString()}</strong></span>
                     <span>Status: <strong style={{ textTransform: "capitalize", color: c.status === "resolved" ? STATUS_COLORS.success.color : STATUS_COLORS.warning.color }}>{c.status.replace(/_/g, " ")}</strong></span>
+                    {c.status === "resolved" && c.actionTaken && c.actionTaken !== "none" && (
+                      <span>Action: <strong>{safetyActionLabel(c.actionTaken)}</strong></span>
+                    )}
                   </div>
                 </div>
 
@@ -271,7 +288,7 @@ function SafetyCasesContent() {
                 <option value="warning_issued">Issue Formal Caution / Warning</option>
                 <option value="account_suspended">Suspend Account</option>
                 <option value="account_banned">Permanent Ban</option>
-                <option value="refund_processed">Approve Student Refund</option>
+                <option value="refund_pending_settlement">Approve Student Refund</option>
                 <option value="none">Dismiss / No Action Required</option>
               </select>
             </div>
