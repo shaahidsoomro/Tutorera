@@ -7,7 +7,7 @@ import AuditLog from "../models/AuditLog.model";
 import Counter from "../models/Counter.model";
 import {
   createSafetyCase, listSafetyCases, assignSafetyCase, addSafetyCaseNote,
-  updateSafetyCaseStatus, dismissSafetyCase,
+  updateSafetyCaseStatus, dismissSafetyCase, listSafetyOfficers,
 } from "../controllers/adminControlTower.controller";
 import { nextSafetyCaseId } from "../services/safetyCaseWorkflow.service";
 import { computeSafetyCaseSlaDueAt } from "../config/safetyCaseSla";
@@ -187,6 +187,33 @@ describe("T10: assign / note / status workflow", () => {
     expect(statusOf(await call(dismissSafetyCase, admin, { ...foreign, body: {} }))).toBe(404);
     expect(statusOf(await call(createSafetyCase, admin, { scope: "PK", body: { reportedUserId: ae._id.toString(), category: "spam" } }))).toBe(404);
     expect(statusOf(await call(addSafetyCaseNote, admin, { params: { id: pkCase._id.toString() }, scope: "PK", body: { text: "ok" } }))).toBe(200);
+  });
+});
+
+describe("officer picker + note authors (admin UI)", () => {
+  it("lists only active admins who hold safety.update, honouring country scope", async () => {
+    const actor = await mkUser("admin", { adminRole: "super_admin" });
+    const tns = await mkUser("admin", { adminRole: "trust_and_safety", name: "Officer Tns" });
+    await mkUser("admin", { adminRole: "finance", name: "Finance Person" });
+    await mkUser("admin", { adminRole: "trust_and_safety", isActive: false, name: "Inactive Tns" });
+    const names = (res: Response) => body(res).officers.map((o: any) => o.name);
+    const all = names(await call(listSafetyOfficers, actor));
+    expect(all).toContain("Officer Tns");
+    expect(all).not.toContain("Finance Person");
+    expect(all).not.toContain("Inactive Tns");
+    expect(body(await call(listSafetyOfficers, actor)).officers.every((o: any) => o.adminPermissions === undefined)).toBe(true);
+    // trust_and_safety is not country-bound, so scope does not hide it.
+    expect(names(await call(listSafetyOfficers, actor, { scope: "PK" }))).toContain(tns.name);
+  });
+
+  it("returns note authors by name in the case list", async () => {
+    const actor = await mkUser("admin", { adminRole: "super_admin", name: "Noter" });
+    const pk = await mkUser("student", { countryCode: "PK" });
+    await SafetyCase.deleteMany({});
+    const c = await makeCase(pk);
+    await call(addSafetyCaseNote, actor, { params: { id: c._id.toString() }, body: { text: "first note" } });
+    const listed = body(await call(listSafetyCases, actor)).cases[0];
+    expect(listed.internalNotes[0].author.name).toBe("Noter");
   });
 });
 

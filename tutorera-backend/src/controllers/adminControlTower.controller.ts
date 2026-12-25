@@ -555,6 +555,7 @@ export const listSafetyCases = async (req: AuthRequest, res: Response): Promise<
       .populate("reporter", "name email avatar")
       .populate("reportedUser", "name email avatar role")
       .populate("assignedOfficer", "name")
+      .populate("internalNotes.author", "name")
       .sort("-createdAt")
       .skip((pageNum - 1) * limitNum)
       .limit(limitNum)
@@ -825,6 +826,22 @@ export const assignSafetyCase = async (req: AuthRequest, res: Response): Promise
     metadata: { assignedOfficerId, previousOfficer },
   });
   res.json({ success: true, message: "Safety case assigned." });
+};
+
+// @desc    Officers a safety case can be assigned to (same eligibility rules as assignSafetyCase)
+// @route   GET /api/admin/safety/officers
+// @access  Private (admin, safety.update)
+export const listSafetyOfficers = async (req: AuthRequest, res: Response): Promise<void> => {
+  const admins = await User.find({ role: "admin", isActive: true })
+    .select("name adminRole adminPermissions allowedCountryCodes")
+    .sort("name")
+    .lean();
+  const officers = admins
+    .filter((a) => hasPermission(a.adminRole, a.adminPermissions || [], "safety.update"))
+    .filter((a) => !req.countryScopeCode || a.adminRole !== "country_admin" ||
+      (a.allowedCountryCodes || []).map((code) => code.toUpperCase()).includes(req.countryScopeCode as string))
+    .map((a) => ({ _id: a._id, name: a.name, adminRole: a.adminRole }));
+  res.json({ success: true, officers });
 };
 
 // @desc    Add an internal note to a safety case
