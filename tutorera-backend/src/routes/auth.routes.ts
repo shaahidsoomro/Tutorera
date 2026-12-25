@@ -14,7 +14,7 @@ router.post("/validate-contacts", providerLookupLimiter, validateContacts);
 router.post("/login", loginLimiter, validate(loginSchema), login);
 router.post("/google", googleAuthLimiter, validate(googleAuthSchema), googleAuth);
 router.patch("/select-role", protect, validate(selectRoleSchema), selectRole);
-router.post("/logout", protect, logout);
+router.post("/logout", logout);
 router.post("/guardian-consent/resend", protect, otpRequestLimiter, resendGuardianConsent);
 router.get("/guardian-consent/pending", protect, listGuardianConsentRequests);
 router.post("/guardian-consent/verify", protect, otpVerifyLimiter, approveGuardianConsent);

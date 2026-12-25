@@ -20,6 +20,17 @@ export const generateToken = (userId: string, role: string, notBefore?: Date | n
   );
 };
 
+/**
+ * Attributes of the auth cookie that identify it to the browser (everything except its expiry).
+ * Clearing a cookie only works when these match the attributes it was set with, so set and clear
+ * share this one definition.
+ */
+export const authCookieAttributes = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "strict" as const,
+});
+
 export const sendTokenResponse = (
   user: IUser,
   statusCode: number,
@@ -29,9 +40,7 @@ export const sendTokenResponse = (
 
   const cookieOptions = {
     expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict" as const,
+    ...authCookieAttributes(),
   };
 
   res.cookie("token", token, cookieOptions);
