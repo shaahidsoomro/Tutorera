@@ -5,9 +5,14 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   ShieldAlert, ArrowLeft, RefreshCw, AlertCircle, CheckCircle,
-  Search, PlusCircle, ShieldCheck, UserX, UserCheck, Eye,
+  Clock, Send,
 } from "lucide-react";
 import api from "@/lib/axios";
+import { useAuth } from "@/context/AuthContext";
+import { hasAdminPermission } from "@/lib/adminPermissions";
+import {
+  SAFETY_STATUS_LABELS, allowedStatusTransitions, apiErrorMessage, isClosedSafetyStatus, slaView,
+} from "@/lib/safetyCases";
 import { showSuccess, showError } from "@/lib/toast";
 import { UI_COLORS, STATUS_COLORS, TEXT_COLORS } from "@/lib/brand";
 
@@ -31,15 +36,50 @@ interface SafetyCaseItem {
   category: string;
   severity: "critical" | "high" | "medium" | "low";
   status: "open" | "under_investigation" | "action_taken" | "resolved" | "dismissed";
+  caseType?: "billing_dispute";
   evidence: { type: string; url?: string; note?: string; submittedAt: string }[];
   actionTaken?: string;
   resolutionSummary?: string;
   createdAt: string;
+  assignedOfficer?: { _id: string; name: string } | null;
+  internalNotes?: { _id?: string; author?: { _id?: string; name?: string } | string; text: string; createdAt: string }[];
+  slaDueAt?: string;
+  slaOverdue?: boolean;
+  slaRemainingMs?: number | null;
+}
+
+interface Officer { _id: string; name: string; adminRole?: string }
+
+const SLA_TONES = {
+  overdue: { bg: STATUS_COLORS.danger.bg, color: STATUS_COLORS.danger.color },
+  soon: { bg: STATUS_COLORS.warning.bg, color: STATUS_COLORS.warning.color },
+  ok: { bg: STATUS_COLORS.neutral.bg, color: TEXT_COLORS.muted },
+} as const;
+
+function SlaBadge({ c }: { c: SafetyCaseItem }) {
+  const v = slaView(c);
+  if (v.tone === "none") return null;
+  const tone = SLA_TONES[v.tone];
+  return (
+    <span
+      data-testid="sla-badge"
+      data-sla-tone={v.tone}
+      title={c.slaDueAt ? `Response target: ${new Date(c.slaDueAt).toLocaleString()}` : undefined}
+      style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.15rem 0.5rem", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 800, backgroundColor: tone.bg, color: tone.color }}
+    >
+      <Clock size={11} aria-hidden="true" /> {v.label}
+    </span>
+  );
 }
 
 function SafetyCasesContent() {
   const searchParams = useSearchParams();
   const initialStatus = searchParams.get("status") || "all";
+  const { user } = useAuth();
+  const adminRole = (user as { adminRole?: string } | null)?.adminRole;
+  const adminPerms = (user as { adminPermissions?: string[] } | null)?.adminPermissions;
+  const canUpdate = hasAdminPermission(adminRole, adminPerms, "safety.update");
+  const canResolve = hasAdminPermission(adminRole, adminPerms, "safety.resolve");
 
   const [cases, setCases] = useState<SafetyCaseItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,20 +88,32 @@ function SafetyCasesContent() {
   const [resolutionAction, setResolutionAction] = useState("warning_issued");
   const [resolutionSummary, setResolutionSummary] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [overdueOnly, setOverdueOnly] = useState(false);
+  const [overdueCount, setOverdueCount] = useState(0);
+  const [officers, setOfficers] = useState<Officer[]>([]);
+  const [noteText, setNoteText] = useState("");
 
   useEffect(() => {
     const s = searchParams.get("status");
     if (s) setFilterStatus(s);
   }, [searchParams]);
 
-  const fetchCases = async () => {
-    setLoading(true);
+  const fetchCases = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const res = await api.get(`/admin/safety/cases${filterStatus !== "all" ? `?status=${filterStatus}` : ""}`);
-      setCases(res.data.cases || []);
+      const params = new URLSearchParams();
+      if (filterStatus !== "all") params.set("status", filterStatus);
+      if (overdueOnly) params.set("overdue", "true");
+      const qs = params.toString();
+      const res = await api.get(`/admin/safety/cases${qs ? `?${qs}` : ""}`);
+      const list: SafetyCaseItem[] = res.data.cases || [];
+      setCases(list);
+      setOverdueCount(res.data.overdueCount ?? 0);
+      // Keep an open case panel in sync with the refreshed data.
+      setSelectedCase((cur) => (cur ? list.find((x) => x._id === cur._id) ?? null : cur));
     } catch (err) {
       console.error("Failed to load safety cases:", err);
-      showError("Failed to load safety cases.");
+      showError(apiErrorMessage(err, "Failed to load safety cases."));
     } finally {
       setLoading(false);
     }
@@ -69,7 +121,60 @@ function SafetyCasesContent() {
 
   useEffect(() => {
     fetchCases();
-  }, [filterStatus]);
+  }, [filterStatus, overdueOnly]);
+
+  useEffect(() => {
+    if (!canUpdate) return;
+    api.get("/admin/safety/officers")
+      .then((res) => setOfficers(res.data.officers || []))
+      .catch((err) => showError(apiErrorMessage(err, "Could not load the officer list.")));
+  }, [canUpdate]);
+
+  // Runs one mutation on the open case, then refreshes list + panel. Errors keep the panel open.
+  const runCaseAction = async (label: string, fn: () => Promise<unknown>): Promise<boolean> => {
+    setSubmitting(true);
+    try {
+      await fn();
+      showSuccess(label);
+      await fetchCases(true);
+      return true;
+    } catch (err) {
+      showError(apiErrorMessage(err, "Action failed."));
+      // A 404/409 means the case moved or left our scope: reload so the panel shows the truth.
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 404 || status === 409) await fetchCases(true);
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAssign = (officerId: string) => {
+    if (!selectedCase) return;
+    return runCaseAction(officerId ? "Case assigned." : "Case unassigned.", () =>
+      api.patch(`/admin/safety/cases/${selectedCase._id}/assign`, { assignedOfficerId: officerId || null }));
+  };
+
+  const handleStatus = (status: string) => {
+    if (!selectedCase) return;
+    return runCaseAction(`Moved to ${SAFETY_STATUS_LABELS[status] ?? status}.`, () =>
+      api.patch(`/admin/safety/cases/${selectedCase._id}/status`, { status }));
+  };
+
+  const handleAddNote = async () => {
+    if (!selectedCase || !noteText.trim()) return;
+    if (await runCaseAction("Note added.", () => api.post(`/admin/safety/cases/${selectedCase._id}/notes`, { text: noteText.trim() }))) {
+      setNoteText("");
+    }
+  };
+
+  const handleDismiss = async () => {
+    if (!selectedCase) return;
+    if (await runCaseAction(`Safety case ${selectedCase.caseId} dismissed.`, () =>
+      api.post(`/admin/safety/cases/${selectedCase._id}/dismiss`, { reason: resolutionSummary.trim() }))) {
+      setResolutionSummary("");
+    }
+  };
 
   const handleResolveCase = async () => {
     if (!selectedCase) return;
@@ -97,8 +202,8 @@ function SafetyCasesContent() {
       setSelectedCase(null);
       setResolutionSummary("");
       fetchCases();
-    } catch {
-      showError("Failed to resolve safety case.");
+    } catch (err) {
+      showError(apiErrorMessage(err, "Failed to resolve safety case."));
     } finally {
       setSubmitting(false);
     }
@@ -125,7 +230,7 @@ function SafetyCasesContent() {
         </div>
 
         <button
-          onClick={fetchCases}
+          onClick={() => fetchCases()}
           disabled={loading}
           style={{
             display: "inline-flex",
@@ -145,11 +250,12 @@ function SafetyCasesContent() {
       </div>
 
       {/* Filter Tabs */}
-      <div role="tablist" aria-label="Filter safety cases by status" style={{ display: "flex", gap: "0.4rem", marginBottom: "1.25rem" }}>
+      <div role="tablist" aria-label="Filter safety cases by status" style={{ display: "flex", gap: "0.4rem", marginBottom: "1.25rem", flexWrap: "wrap", alignItems: "center" }}>
         {[
           { id: "all", label: `All Cases (${cases.length})` },
           { id: "open", label: "Open" },
           { id: "under_investigation", label: "Under Investigation" },
+          { id: "action_taken", label: "Action Taken" },
           { id: "resolved", label: "Resolved" },
         ].map((f) => (
           <button
@@ -171,6 +277,27 @@ function SafetyCasesContent() {
             {f.label}
           </button>
         ))}
+        <button
+          type="button"
+          aria-pressed={overdueOnly}
+          onClick={() => setOverdueOnly((v) => !v)}
+          style={{
+            marginLeft: "auto",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "0.35rem",
+            padding: "0.4rem 0.8rem",
+            borderRadius: "999px",
+            fontSize: "0.78rem",
+            fontWeight: 700,
+            cursor: "pointer",
+            border: `1px solid ${STATUS_COLORS.danger.color}`,
+            backgroundColor: overdueOnly ? STATUS_COLORS.danger.color : STATUS_COLORS.danger.bg,
+            color: overdueOnly ? UI_COLORS.surface : STATUS_COLORS.danger.color,
+          }}
+        >
+          <Clock size={13} aria-hidden="true" /> Overdue only{!overdueOnly && overdueCount > 0 ? ` (${overdueCount})` : ""}
+        </button>
       </div>
 
       {/* Cases List */}
@@ -229,6 +356,7 @@ function SafetyCasesContent() {
                     <span style={{ fontSize: "0.74rem", background: STATUS_COLORS.purple.bg, color: STATUS_COLORS.purple.color, padding: "0.15rem 0.5rem", borderRadius: "999px", fontWeight: 700 }}>
                       {c.category.replace(/_/g, " ")}
                     </span>
+                    <SlaBadge c={c} />
                   </div>
 
                   <div style={{ fontSize: "0.8rem", color: TEXT_COLORS.muted, display: "flex", gap: "1.2rem", flexWrap: "wrap" }}>
@@ -236,6 +364,7 @@ function SafetyCasesContent() {
                     <span>Reporter: <strong>{c.reporter?.name || "System Automated Flag"}</strong></span>
                     <span>Created: <strong>{new Date(c.createdAt).toLocaleDateString()}</strong></span>
                     <span>Status: <strong style={{ textTransform: "capitalize", color: c.status === "resolved" ? STATUS_COLORS.success.color : STATUS_COLORS.warning.color }}>{c.status.replace(/_/g, " ")}</strong></span>
+                    <span>Officer: <strong>{c.assignedOfficer?.name || "Unassigned"}</strong></span>
                     {c.status === "resolved" && c.actionTaken && c.actionTaken !== "none" && (
                       <span>Action: <strong>{safetyActionLabel(c.actionTaken)}</strong></span>
                     )}
@@ -244,7 +373,7 @@ function SafetyCasesContent() {
 
                 <div style={{ display: "flex", gap: "0.5rem" }}>
                   <button
-                    onClick={() => setSelectedCase(c)}
+                    onClick={() => { setSelectedCase(c); setNoteText(""); setResolutionSummary(""); }}
                     style={{
                       padding: "0.45rem 0.85rem",
                       backgroundColor: TEXT_COLORS.body,
@@ -256,7 +385,7 @@ function SafetyCasesContent() {
                       cursor: "pointer",
                     }}
                   >
-                    {c.status === "resolved" ? "View Details" : "Investigate & Resolve"}
+                    {isClosedSafetyStatus(c.status) || !canUpdate ? "View Details" : "Investigate & Resolve"}
                   </button>
                 </div>
               </div>
@@ -265,66 +394,177 @@ function SafetyCasesContent() {
         )}
       </div>
 
-      {/* Case Resolution Modal */}
-      {selectedCase && (
-        <div role="dialog" aria-modal="true" aria-labelledby="safety-modal-title" style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
-          <div style={{ backgroundColor: UI_COLORS.surface, borderRadius: "0.75rem", padding: "1.5rem", width: "100%", maxWidth: "520px", maxHeight: "90vh", overflowY: "auto" }}>
-            <h3 id="safety-modal-title" style={{ fontSize: "1.15rem", fontWeight: 800, margin: "0 0 0.5rem" }}>
-              Case #{selectedCase.caseId} Investigation
-            </h3>
-            <p style={{ color: TEXT_COLORS.muted, fontSize: "0.82rem", margin: "0 0 1rem" }}>
-              Reported User: <strong>{selectedCase.reportedUser?.name}</strong> ({selectedCase.reportedUser?.email})
-            </p>
+      {/* Case Detail / Resolution Modal */}
+      {selectedCase && (() => {
+        const c = selectedCase;
+        const closed = isClosedSafetyStatus(c.status);
+        const isBilling = c.caseType === "billing_dispute";
+        const transitions = canUpdate && !closed ? allowedStatusTransitions(c.status, c.caseType) : [];
+        const showResolve = canResolve && !closed && !isBilling;
+        const label = { display: "block", fontSize: "0.8rem", fontWeight: 700, color: TEXT_COLORS.secondary, marginBottom: "0.3rem" } as const;
+        const field = { width: "100%", padding: "0.5rem", borderRadius: "0.4rem", border: `1px solid ${UI_COLORS.border}`, fontSize: "0.85rem" } as const;
+        const section = { marginBottom: "1.1rem", paddingBottom: "1rem", borderBottom: `1px solid ${STATUS_COLORS.neutral.bg}` } as const;
+        const btn = { padding: "0.45rem 0.85rem", backgroundColor: TEXT_COLORS.body, color: UI_COLORS.surface, border: "none", borderRadius: "0.4rem", fontWeight: 700, cursor: "pointer", fontSize: "0.8rem" } as const;
+        return (
+          <div role="dialog" aria-modal="true" aria-labelledby="safety-modal-title" style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
+            <div style={{ backgroundColor: UI_COLORS.surface, borderRadius: "0.75rem", padding: "1.5rem", width: "100%", maxWidth: "600px", maxHeight: "90vh", overflowY: "auto" }}>
+              <h3 id="safety-modal-title" style={{ fontSize: "1.15rem", fontWeight: 800, margin: "0 0 0.5rem" }}>
+                Case #{c.caseId} {closed ? "Details" : "Investigation"}
+              </h3>
+              <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", margin: "0 0 0.5rem" }}>
+                <strong style={{ fontSize: "0.82rem" }}>{SAFETY_STATUS_LABELS[c.status] ?? c.status}</strong>
+                <SlaBadge c={c} />
+              </div>
+              <p style={{ color: TEXT_COLORS.muted, fontSize: "0.82rem", margin: "0 0 1rem" }}>
+                Reported User: <strong>{c.reportedUser?.name}</strong> ({c.reportedUser?.email})
+              </p>
+              {isBilling && (
+                <p style={{ fontSize: "0.8rem", color: STATUS_COLORS.warning.color, margin: "0 0 1rem" }}>
+                  This is a billing dispute. Decisions are made on the <Link href="/admin/disputes" style={{ fontWeight: 700 }}>Disputes</Link> page.
+                </p>
+              )}
+              {closed && c.resolutionSummary && (
+                <div style={section}>
+                  <span style={label}>Resolution{c.actionTaken && c.actionTaken !== "none" ? ` — ${safetyActionLabel(c.actionTaken)}` : ""}</span>
+                  <p style={{ margin: 0, fontSize: "0.85rem" }}>{c.resolutionSummary}</p>
+                </div>
+              )}
 
-            <div style={{ marginBottom: "1rem" }}>
-              <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: TEXT_COLORS.secondary, marginBottom: "0.3rem" }}>
-                Enforcement Action
-              </label>
-              <select
-                value={resolutionAction}
-                onChange={(e) => setResolutionAction(e.target.value)}
-                style={{ width: "100%", padding: "0.5rem", borderRadius: "0.4rem", border: `1px solid ${UI_COLORS.border}`, fontSize: "0.85rem" }}
-              >
-                <option value="warning_issued">Issue Formal Caution / Warning</option>
-                <option value="account_suspended">Suspend Account</option>
-                <option value="account_banned">Permanent Ban</option>
-                <option value="refund_pending_settlement">Approve Student Refund</option>
-                <option value="none">Dismiss / No Action Required</option>
-              </select>
-            </div>
+              {/* Assignment */}
+              <div style={section}>
+                <label htmlFor="safety-officer" style={label}>Assigned officer</label>
+                {canUpdate && !closed ? (
+                  <select
+                    id="safety-officer"
+                    value={c.assignedOfficer?._id ?? ""}
+                    disabled={submitting}
+                    onChange={(e) => handleAssign(e.target.value)}
+                    style={field}
+                  >
+                    <option value="">Unassigned</option>
+                    {/* Keep the current officer selectable even if no longer eligible/listed. */}
+                    {c.assignedOfficer && !officers.some((o) => o._id === c.assignedOfficer?._id) && (
+                      <option value={c.assignedOfficer._id}>{c.assignedOfficer.name}</option>
+                    )}
+                    {officers.map((o) => <option key={o._id} value={o._id}>{o.name}</option>)}
+                  </select>
+                ) : (
+                  <div style={{ fontSize: "0.85rem", fontWeight: 700 }}>{c.assignedOfficer?.name || "Unassigned"}</div>
+                )}
+              </div>
 
-            <div style={{ marginBottom: "1.25rem" }}>
-              <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: TEXT_COLORS.secondary, marginBottom: "0.3rem" }}>
-                Investigation Findings & Resolution Summary
-              </label>
-              <textarea
-                rows={4}
-                value={resolutionSummary}
-                onChange={(e) => setResolutionSummary(e.target.value)}
-                placeholder="Document officer findings, user response, and resolution rationale..."
-                style={{ width: "100%", padding: "0.5rem", borderRadius: "0.4rem", border: `1px solid ${UI_COLORS.border}`, fontSize: "0.85rem" }}
-              />
-            </div>
+              {/* Status transitions */}
+              {transitions.length > 0 && (
+                <div style={section}>
+                  <span style={label}>Move case to</span>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    {transitions.map((t) => (
+                      <button key={t} type="button" disabled={submitting} onClick={() => handleStatus(t)} style={btn}>
+                        {SAFETY_STATUS_LABELS[t] ?? t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
-              <button
-                onClick={() => setSelectedCase(null)}
-                aria-label="Close investigation modal"
-                style={{ padding: "0.5rem 1rem", backgroundColor: STATUS_COLORS.neutral.bg, border: "none", borderRadius: "0.4rem", fontWeight: 700, cursor: "pointer", fontSize: "0.82rem" }}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleResolveCase}
-                disabled={submitting || !resolutionSummary.trim()}
-                style={{ padding: "0.5rem 1.25rem", backgroundColor: UI_COLORS.accent, color: UI_COLORS.surface, border: "none", borderRadius: "0.4rem", fontWeight: 700, cursor: "pointer", fontSize: "0.82rem" }}
-              >
-                {submitting ? "Saving…" : "Confirm Resolution"}
-              </button>
+              {/* Internal notes */}
+              <div style={section}>
+                <span style={label}>Internal notes ({c.internalNotes?.length ?? 0})</span>
+                {(c.internalNotes ?? []).length === 0 ? (
+                  <p style={{ margin: "0 0 0.5rem", fontSize: "0.8rem", color: TEXT_COLORS.muted }}>No notes yet.</p>
+                ) : (
+                  <ul style={{ listStyle: "none", padding: 0, margin: "0 0 0.6rem", display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                    {(c.internalNotes ?? []).map((n, i) => (
+                      <li key={n._id ?? i} style={{ fontSize: "0.82rem", backgroundColor: STATUS_COLORS.neutral.bg, borderRadius: "0.4rem", padding: "0.45rem 0.6rem" }}>
+                        <div style={{ color: TEXT_COLORS.muted, fontSize: "0.72rem", marginBottom: "0.15rem" }}>
+                          {(typeof n.author === "object" && n.author?.name) || "Officer"} · {new Date(n.createdAt).toLocaleString()}
+                        </div>
+                        <div style={{ whiteSpace: "pre-wrap" }}>{n.text}</div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {canUpdate && (
+                  <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+                    <textarea
+                      rows={2}
+                      aria-label="New internal note"
+                      value={noteText}
+                      maxLength={4000}
+                      onChange={(e) => setNoteText(e.target.value)}
+                      placeholder="Add an internal note (not visible to users)…"
+                      style={field}
+                    />
+                    <button type="button" onClick={handleAddNote} disabled={submitting || !noteText.trim()} style={{ ...btn, display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                      <Send size={13} aria-hidden="true" /> Add
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Resolution */}
+              {showResolve && (
+                <>
+                  <div style={{ marginBottom: "1rem" }}>
+                    <label htmlFor="safety-action" style={label}>Enforcement Action</label>
+                    <select id="safety-action" value={resolutionAction} onChange={(e) => setResolutionAction(e.target.value)} style={field}>
+                      <option value="warning_issued">Issue Formal Caution / Warning</option>
+                      <option value="account_suspended">Suspend Account</option>
+                      <option value="account_banned">Permanent Ban</option>
+                      <option value="refund_pending_settlement">Approve Student Refund</option>
+                      <option value="none">Dismiss / No Action Required</option>
+                    </select>
+                  </div>
+                  <div style={{ marginBottom: "1.25rem" }}>
+                    <label htmlFor="safety-summary" style={label}>Investigation Findings & Resolution Summary</label>
+                    <textarea
+                      id="safety-summary"
+                      rows={4}
+                      value={resolutionSummary}
+                      onChange={(e) => setResolutionSummary(e.target.value)}
+                      placeholder="Document officer findings, user response, and resolution rationale..."
+                      style={field}
+                    />
+                  </div>
+                </>
+              )}
+              {!closed && !isBilling && !canResolve && (
+                <p style={{ fontSize: "0.78rem", color: TEXT_COLORS.muted, margin: "0 0 1rem" }}>
+                  Resolving or dismissing a case needs the safety.resolve permission.
+                </p>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", flexWrap: "wrap" }}>
+                <button
+                  onClick={() => setSelectedCase(null)}
+                  aria-label="Close investigation modal"
+                  style={{ padding: "0.5rem 1rem", backgroundColor: STATUS_COLORS.neutral.bg, border: "none", borderRadius: "0.4rem", fontWeight: 700, cursor: "pointer", fontSize: "0.82rem" }}
+                >
+                  {closed || !showResolve ? "Close" : "Cancel"}
+                </button>
+                {showResolve && (
+                  <>
+                    <button
+                      onClick={handleDismiss}
+                      disabled={submitting}
+                      style={{ padding: "0.5rem 1rem", backgroundColor: STATUS_COLORS.neutral.bg, border: `1px solid ${UI_COLORS.border}`, borderRadius: "0.4rem", fontWeight: 700, cursor: "pointer", fontSize: "0.82rem" }}
+                    >
+                      Dismiss Case
+                    </button>
+                    <button
+                      onClick={handleResolveCase}
+                      disabled={submitting || !resolutionSummary.trim()}
+                      style={{ padding: "0.5rem 1.25rem", backgroundColor: UI_COLORS.accent, color: UI_COLORS.surface, border: "none", borderRadius: "0.4rem", fontWeight: 700, cursor: "pointer", fontSize: "0.82rem" }}
+                    >
+                      {submitting ? "Saving…" : "Confirm Resolution"}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <style jsx>{`
         .spin {

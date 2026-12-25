@@ -70,6 +70,7 @@ import {
   createSafetyCase,
   resolveSafetyCase,
   assignSafetyCase,
+  listSafetyOfficers,
   addSafetyCaseNote,
   updateSafetyCaseStatus,
   dismissSafetyCase,
@@ -153,6 +154,7 @@ router.post("/safety/age-reviews/:id/close", requirePermission("safety.resolve")
 router.get("/safety/cases", requirePermission("safety.read"), listSafetyCases);
 router.post("/safety/cases", requirePermission("safety.create"), createSafetyCase);
 router.post("/safety/cases/:id/resolve", requirePermission("safety.resolve"), resolveSafetyCase);
+router.get("/safety/officers", requirePermission("safety.update"), listSafetyOfficers);
 router.patch("/safety/cases/:id/assign", requirePermission("safety.update"), assignSafetyCase);
 router.post("/safety/cases/:id/notes", requirePermission("safety.update"), addSafetyCaseNote);
 router.patch("/safety/cases/:id/status", requirePermission("safety.update"), updateSafetyCaseStatus);
