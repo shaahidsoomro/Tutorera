@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
+import { minorUnitField } from "./minorUnits";
 
 export type RefundReason =
   | "tutor_cancelled"
@@ -14,6 +15,7 @@ export interface IRefundRequest extends Document {
   booking: Types.ObjectId;
   tutor: Types.ObjectId;
   amount: number;
+  amountMinor?: number;
   reason: RefundReason;
   details: string;
   status: "pending" | "approved" | "rejected" | "processed";
@@ -40,6 +42,7 @@ const refundRequestSchema = new Schema<IRefundRequest>(
     booking: { type: Schema.Types.ObjectId, ref: "Booking", required: true },
     tutor: { type: Schema.Types.ObjectId, ref: "User", required: true },
     amount: { type: Number, required: true },
+    amountMinor: minorUnitField(),
     reason: {
       type: String,
       enum: ["tutor_cancelled", "session_not_delivered", "quality_issue", "scheduling_conflict", "duplicate_charge", "other"],

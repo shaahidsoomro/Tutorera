@@ -1,10 +1,12 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 import type { MarketplaceFeeQuote } from "../services/pricing.service";
+import { minorUnitField } from "./minorUnits";
 
 export interface IBid extends Document {
   request: Types.ObjectId;
   tutor: Types.ObjectId;
   amount: number;
+  amountMinor?: number;
   currency: string;
   originalAmount?: number;
   originalCurrency?: string;
@@ -41,6 +43,7 @@ const bidSchema = new Schema<IBid>(
     request: { type: Schema.Types.ObjectId, ref: "Request", required: true },
     tutor: { type: Schema.Types.ObjectId, ref: "User", required: true },
     amount: { type: Number, required: true, min: 0 },
+    amountMinor: minorUnitField(),
     // The request currency is authoritative. Controller paths always set this;
     // it stays optional at schema level so historical records remain readable
     // until the additive migration has completed.

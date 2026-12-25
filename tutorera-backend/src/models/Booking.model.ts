@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
+import { minorUnitField } from "./minorUnits";
 
 export interface IBooking extends Document {
   student: Types.ObjectId;
@@ -7,6 +8,7 @@ export interface IBooking extends Document {
   bid: Types.ObjectId;
   parent?: Types.ObjectId;
   amount: number;
+  amountMinor?: number;
   finalAgreedRate: number;
   currency?: string;
   countryCode?: string;
@@ -28,14 +30,22 @@ export interface IBooking extends Document {
   pricingUnit: "hour" | "session" | "month" | "course";
   sessionCount: number;
   subtotal: number;
+  subtotalMinor?: number;
   studentFee: number;
+  studentFeeMinor?: number;
   tutorFee: number;
+  tutorFeeMinor?: number;
   tax: number;
+  taxMinor?: number;
   studentTotal: number;
+  studentTotalMinor?: number;
   tutorNet: number;
+  tutorNetMinor?: number;
   feeConfig: Record<string, unknown>;
   platformFee: number;
+  platformFeeMinor?: number;
   tutorPayout: number;
+  tutorPayoutMinor?: number;
   schedule: string;
   teachingMode: "online" | "in-person" | "both";
   status: "upcoming" | "ongoing" | "completed" | "cancelled";
@@ -96,6 +106,7 @@ const bookingSchema = new Schema<IBooking>(
     bid: { type: Schema.Types.ObjectId, ref: "Bid" },
     parent: { type: Schema.Types.ObjectId, ref: "User" },
     amount: { type: Number, required: true },
+    amountMinor: minorUnitField(),
     finalAgreedRate: { type: Number, required: true },
     currency: { type: String, uppercase: true, trim: true, index: true },
     countryCode: { type: String, uppercase: true, trim: true, index: true },
@@ -111,14 +122,22 @@ const bookingSchema = new Schema<IBooking>(
     pricingUnit: { type: String, enum: ["hour", "session", "month", "course"], default: "hour" },
     sessionCount: { type: Number, default: 1, min: 1 },
     subtotal: { type: Number, required: true },
+    subtotalMinor: minorUnitField(),
     studentFee: { type: Number, default: 0 },
+    studentFeeMinor: minorUnitField(),
     tutorFee: { type: Number, default: 0 },
+    tutorFeeMinor: minorUnitField(),
     tax: { type: Number, default: 0 },
+    taxMinor: minorUnitField(),
     studentTotal: { type: Number, required: true },
+    studentTotalMinor: minorUnitField(),
     tutorNet: { type: Number, required: true },
+    tutorNetMinor: minorUnitField(),
     feeConfig: { type: Schema.Types.Mixed, required: true },
     platformFee: { type: Number, default: 0 },
+    platformFeeMinor: minorUnitField(),
     tutorPayout: { type: Number, default: 0 },
+    tutorPayoutMinor: minorUnitField(),
     schedule: { type: String, required: true },
     teachingMode: { type: String, enum: ["online", "in-person", "both"], default: "both" },
     status: { type: String, enum: ["upcoming", "ongoing", "completed", "cancelled"], default: "upcoming" },

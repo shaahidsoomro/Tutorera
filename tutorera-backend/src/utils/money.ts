@@ -58,3 +58,58 @@ export function roundToCurrency(amount: number, currency?: string | null): numbe
   const scaled = Number((Math.abs(amount) * 100).toPrecision(15));
   return (sign * Math.round(scaled)) / 100;
 }
+
+// ---------------------------------------------------------------------------
+// Integer minor units (M7 plan, phase 1).
+//
+// Additive `*Minor` fields store money as an exact integer count of the
+// currency's smallest unit. This table is the STORAGE exponent and is
+// deliberately separate from `currencyDecimals` above, which only drives FEE
+// rounding (PKR fees stay whole-unit; PKR *storage* is 2dp because ledger
+// values already carry paisa).
+// ---------------------------------------------------------------------------
+
+const ZERO_EXPONENT_CURRENCIES = new Set(["JPY", "KRW", "VND", "CLP", "UGX", "XAF", "XOF", "ISK"]);
+const THREE_EXPONENT_CURRENCIES = new Set(["KWD", "BHD", "OMR", "JOD", "TND"]);
+
+/** Storage exponent (decimal places) for a currency. PKR/USD/AED/GBP/EUR and unknown/absent codes -> 2. */
+export function currencyExponent(currency?: string | null): 0 | 2 | 3 {
+  const code = String(currency || "").trim().toUpperCase();
+  if (ZERO_EXPONENT_CURRENCIES.has(code)) return 0;
+  if (THREE_EXPONENT_CURRENCIES.has(code)) return 3;
+  return 2;
+}
+
+/**
+ * Convert a decimal amount to an integer count of minor units, rounding half
+ * away from zero. Binary artefacts are normalised (1.005 -> 101, 0.1+0.2 -> 30).
+ * Negative amounts (refund/adjustment deltas) are symmetric. Throws RangeError
+ * for non-finite input or results beyond Number.MAX_SAFE_INTEGER.
+ */
+export function toMinor(amount: number, currency?: string | null): number {
+  if (typeof amount !== "number" || !Number.isFinite(amount)) throw new RangeError(`Cannot convert non-finite amount to minor units: ${amount}`);
+  const scaled = Math.abs(amount) * 10 ** currencyExponent(currency);
+  // 15 significant digits is the most a double carries reliably; beyond that the value is already integral.
+  const normalised = scaled < 1e15 ? Number(scaled.toPrecision(15)) : scaled;
+  const minor = Math.round(normalised);
+  if (!Number.isSafeInteger(minor)) throw new RangeError(`Amount ${amount} exceeds the safe integer range in minor units`);
+  return amount < 0 && minor !== 0 ? -minor : minor;
+}
+
+/** Convert integer minor units back to the decimal amount. Throws RangeError if `minor` is not a safe integer. */
+export function fromMinor(minor: number, currency?: string | null): number {
+  if (!Number.isSafeInteger(minor)) throw new RangeError(`Minor units must be a safe integer: ${minor}`);
+  const value = minor / 10 ** currencyExponent(currency); // integer division by a power of ten is correctly rounded
+  return value === 0 ? 0 : value;
+}
+
+/**
+ * True when `amount` carries no more precision than the currency allows
+ * (tolerating float noise such as 0.1+0.2). A value like 10.005 in a
+ * 2-exponent currency is NOT lossless: converting it would silently change money.
+ */
+export function isLosslessMinor(amount: number, currency?: string | null): boolean {
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return false;
+  const scaled = Math.abs(amount) * 10 ** currencyExponent(currency);
+  return Math.abs(scaled - Math.round(scaled)) <= Math.max(1e-9, scaled * 4 * Number.EPSILON);
+}

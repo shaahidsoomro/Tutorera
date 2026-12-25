@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
+import { minorUnitField } from "./minorUnits";
 
 /**
  * A receivable the platform holds against a tutor: money refunded to a student AFTER the
@@ -26,6 +27,7 @@ export interface ITutorRecoveryHistory {
   at: Date;
   action: TutorRecoveryHistoryAction;
   amount?: number;
+  amountMinor?: number;
   /** TutorPayout batch the offset belongs to. */
   payout?: Types.ObjectId;
   transferRef?: string;
@@ -43,8 +45,11 @@ export interface ITutorRecovery extends Document {
   /** Booking country at creation; scopes country_admin reads. */
   countryCode?: string;
   amountOwed: number;
+  amountOwedMinor?: number;
   amountRecovered: number;
+  amountRecoveredMinor?: number;
   amountWrittenOff: number;
+  amountWrittenOffMinor?: number;
   status: TutorRecoveryStatus;
   /** Optimistic-concurrency counter: every mutation is conditional on, and increments, it. */
   revision: number;
@@ -63,6 +68,7 @@ const historySchema = new Schema<ITutorRecoveryHistory>(
     at: { type: Date, required: true },
     action: { type: String, enum: ["created", "offset_applied", "offset_reversed", "activated", "written_off", "cancelled"], required: true },
     amount: { type: Number, min: 0 },
+    amountMinor: minorUnitField(),
     payout: { type: Schema.Types.ObjectId, ref: "TutorPayout" },
     transferRef: { type: String },
     actor: { type: Schema.Types.ObjectId, ref: "User" },
@@ -80,8 +86,11 @@ const tutorRecoverySchema = new Schema<ITutorRecovery>(
     currency: { type: String, required: true, uppercase: true, trim: true },
     countryCode: { type: String, uppercase: true, trim: true, index: true },
     amountOwed: { type: Number, required: true, min: 0.01 },
+    amountOwedMinor: minorUnitField(),
     amountRecovered: { type: Number, default: 0, min: 0 },
+    amountRecoveredMinor: minorUnitField(),
     amountWrittenOff: { type: Number, default: 0, min: 0 },
+    amountWrittenOffMinor: minorUnitField(),
     status: { type: String, enum: ["pending_batch", "open", "partially_recovered", "recovered", "written_off", "cancelled"], default: "open" },
     revision: { type: Number, default: 0 },
     lastProgressAt: { type: Date, required: true },

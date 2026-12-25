@@ -1,10 +1,12 @@
 import mongoose, { Schema, Types } from "mongoose";
+import { minorUnitField } from "./minorUnits";
 
 // Explicit document shape so query typing does not rely on schema inference.
 export interface IPaymentCheckoutIntent {
   _id: string;
   provider: string;
   amount: number;
+  amountMinor?: number;
   currency: string;
   state: "prepared" | "dispatched" | "responded" | "unknown";
   booking?: Types.ObjectId;
@@ -23,6 +25,7 @@ const schema = new Schema<IPaymentCheckoutIntent>({
   _id: { type: String, required: true },
   provider: { type: String, required: true },
   amount: { type: Number, required: true, min: 0 },
+  amountMinor: minorUnitField(),
   currency: { type: String, required: true, uppercase: true },
   state: { type: String, enum: ["prepared", "dispatched", "responded", "unknown"], required: true },
   booking: { type: Schema.Types.ObjectId, ref: "Booking" },
