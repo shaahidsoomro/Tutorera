@@ -158,8 +158,8 @@ Unmerged branches of note: `integration/branch-reconciliation-20261109` (only a 
 | abandoned-journey-recovery | hourly | reminders for incomplete journeys |
 | pending-payout-processing | hourly | **counts only**; no money moves |
 | exchange-rate-refresh | hourly | stores rates |
-| agreement-reminder-delivery | daily 04:00 | agreement reminders |
-| missing-document-reminder-delivery | daily 04:00 | document reminders |
+| agreement-reminder-delivery | daily 03:00 (moved from 04:00 to stay within 5 crons) | agreement reminders |
+| missing-document-reminder-delivery | daily 03:00 | document reminders |
 
 **Safeguarding:** age gate at registration, guardian consent with hashed codes and attempt counting, restricted access for unconsented minors, two-person age-review approval.
 
