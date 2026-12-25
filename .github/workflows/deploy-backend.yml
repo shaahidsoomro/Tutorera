@@ -35,7 +35,6 @@ jobs:
       CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
       EMAIL_USER: ${{ secrets.EMAIL_USER }}
       EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-      EMAIL_PROVIDER: ${{ secrets.EMAIL_PROVIDER }}
       SENDPULSE_API_KEY: ${{ secrets.SENDPULSE_API_KEY }}
       SENDPULSE_FROM_EMAIL: ${{ secrets.SENDPULSE_FROM_EMAIL }}
       SENDPULSE_FROM_NAME: ${{ secrets.SENDPULSE_FROM_NAME }}
@@ -71,7 +70,6 @@ jobs:
           sync_secret CLOUDINARY_API_SECRET "$CLOUDINARY_API_SECRET"
           sync_secret EMAIL_USER            "$EMAIL_USER"
           sync_secret EMAIL_PASS            "$EMAIL_PASS"
-          sync_secret EMAIL_PROVIDER       "$EMAIL_PROVIDER"
           sync_secret SENDPULSE_API_KEY    "$SENDPULSE_API_KEY"
           sync_secret SENDPULSE_FROM_EMAIL "$SENDPULSE_FROM_EMAIL"
           sync_secret SENDPULSE_FROM_NAME  "$SENDPULSE_FROM_NAME"

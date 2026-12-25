@@ -30,3 +30,15 @@ export const REVERIFICATION_REMINDER_BATCH = 1000;
 export function isReverificationEnforced(): boolean {
   return String(process.env.REVERIFICATION_ENFORCE ?? "").trim().toLowerCase() === "true";
 }
+
+/**
+ * An admin moderation hold: an administrator set `reVerificationRequired` via
+ * the tracking "set re-verification" action. This is deliberately separate from
+ * the campaign state (`reverification.status`, written only by the campaign /
+ * reminder jobs), and it does NOT depend on REVERIFICATION_ENFORCE: an explicit
+ * moderation action must not wait on a rollout flag. The campaign never writes
+ * `reVerificationRequired`.
+ */
+export function isOnAdminReverificationHold(profile: { reVerificationRequired?: boolean | null } | null | undefined): boolean {
+  return profile?.reVerificationRequired === true;
+}

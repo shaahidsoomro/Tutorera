@@ -62,6 +62,14 @@ beforeAll(async () => {
     await mongoose.connect(uri, { runtimeAdapters: { os } } as mongoose.ConnectOptions);
     isolatedTestDb = mongoose.connection.db;
   }
+
+  // Mongoose builds collections and indexes in the background after connecting. A transaction
+  // snapshot taken while that is still in flight can predate the catalog change, so reads and
+  // updateMany calls inside the transaction silently match nothing (seen as intermittent
+  // 0-row results in transactional tests under CI load). Wait for every registered model to
+  // finish initialising before any test body runs.
+  await Promise.all(Object.values(mongoose.models).map(model =>
+    typeof model.init === "function" ? Promise.resolve(model.init()).catch(() => undefined) : undefined));
 }, 120000);
 
 afterEach(async () => {
