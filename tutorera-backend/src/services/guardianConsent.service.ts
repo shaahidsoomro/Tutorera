@@ -4,6 +4,7 @@ import User from "../models/User.model";
 import ParentProfile from "../models/ParentProfile.model";
 import GuardianConsent from "../models/GuardianConsent.model";
 import sendEmail from "../utils/sendEmail";
+import { isEmailDeliveryError } from "../utils/emailDeliveryError";
 
 export class GuardianConsentError extends Error {
   constructor(public code: string, message: string, public statusCode = 409) { super(message); }
@@ -49,19 +50,32 @@ export async function issueGuardianConsent(studentId: mongoose.Types.ObjectId | 
   }
   const code = crypto.randomInt(0, 100_000_000).toString().padStart(8, "0");
   const now = new Date();
-  // Preserve a valid one-time verification request even when email delivery
-  // fails; the student can request a new code after the cooldown.
+  // If email delivery fails the previous consent state is restored below so
+  // an unsent code is never live and the cooldown/resend budget is not spent.
+  const previous = existing ? existing.toObject() : null;
   await GuardianConsent.findOneAndUpdate({ student: student._id }, {
     $set: { guardianEmail: student.parentGuardianEmail.toLowerCase(),
       guardianName: student.parentGuardianName, codeHash: codeHash(student._id.toString(), code),
       status: "pending", expiresAt: new Date(now.getTime() + 24 * 60 * 60_000), attempts: 0, lastSentAt: now },
     $inc: { resendCount: existing && existing.status !== "verified" ? 1 : 0 },
   }, { upsert: true, new: true });
+  try {
   await sendEmail({
+    requireDelivery: true,
     to: student.parentGuardianEmail,
     subject: "TUTORERA — Guardian verification required",
     html: `<p>Hello ${student.parentGuardianName.replace(/[&<>"']/g, "")},</p><p>A student entered your email address as their parent or guardian for a TUTORERA tutoring account.</p><p>If you are an adult responsible for this student and agree to supervise their use of TUTORERA, sign in to your separate parent account and enter this code:</p><p style="font-size:22px;font-weight:700;letter-spacing:3px">${code}</p><p>The code expires after 24 hours. Do not share it with the student. If you did not expect this, you can ignore the message.</p>`,
   });
+  } catch (error) {
+    if (!isEmailDeliveryError(error)) throw error;
+    console.error("[guardian-consent] email delivery failed:", error.detail);
+    if (!previous) await GuardianConsent.deleteOne({ student: student._id });
+    else await GuardianConsent.updateOne({ student: student._id }, { $set: {
+      guardianEmail: previous.guardianEmail, guardianName: previous.guardianName, codeHash: previous.codeHash,
+      status: previous.status, expiresAt: previous.expiresAt, attempts: previous.attempts,
+      lastSentAt: previous.lastSentAt, resendCount: previous.resendCount } });
+    throw new GuardianConsentError("EMAIL_DELIVERY_FAILED", "We could not send the guardian code right now. Please try again shortly.", 503);
+  }
 }
 
 export async function verifyGuardianConsent(args: {

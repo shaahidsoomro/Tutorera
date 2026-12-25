@@ -11,6 +11,7 @@ import ParentBookingApproval from "../models/ParentBookingApproval.model";
 import Bid from "../models/Bid.model";
 import RequestModel from "../models/Request.model";
 import sendEmail from "../utils/sendEmail";
+import { isEmailDeliveryError } from "../utils/emailDeliveryError";
 import crypto from "crypto";
 import { escapeHtml } from "../utils/escapeHtml";
 import GuardianConsent from "../models/GuardianConsent.model";
@@ -141,12 +142,18 @@ export const addChildAccount = async (req: AuthRequest, res: Response): Promise<
       templateId: "parent_link_verification_code",
       relatedEntityType: "ParentLinkRequest",
       relatedEntityId: linkRequest._id.toString(),
+      requireDelivery: true,
       subject: "TUTORERA® — Confirm parent account access",
       preheader: "Use this code only if you approve parent access to your tutoring account.",
       html: `<h2>Confirm parent account access</h2><p>Hello ${escapeHtml(student.name)},</p><p>A parent account requested access to view and manage your TUTORERA tutoring activity.</p><p style="font-size:28px;font-weight:800;letter-spacing:6px">${code}</p><p>This code expires in 15 minutes. Share it only if you approve this access. If you did not expect this request, do not share the code.</p>`,
     });
   } catch (error) {
     await ParentLinkRequest.findByIdAndUpdate(linkRequest._id, { status: "cancelled" });
+    if (isEmailDeliveryError(error)) {
+      console.error("[parent-link] verification email delivery failed:", error.detail);
+      res.status(503).json({ success: false, code: "EMAIL_DELIVERY_FAILED", message: "We could not send the verification code right now. Please try again shortly." });
+      return;
+    }
     throw error;
   }
 
