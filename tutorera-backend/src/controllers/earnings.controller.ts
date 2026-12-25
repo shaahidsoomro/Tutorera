@@ -2,6 +2,7 @@ import { Response } from "express";
 import mongoose from "mongoose";
 import { AuthRequest } from "../types";
 import Booking from "../models/Booking.model";
+import TutorPayout from "../models/TutorPayout.model";
 import PDFDocument from "pdfkit";
 import User from "../models/User.model";
 import sendEmail from "../utils/sendEmail";
@@ -307,6 +308,16 @@ export const requestPayout = async (req: AuthRequest, res: Response): Promise<vo
   res.status(200).json({ success: true, message: "Payout request submitted successfully.", booking });
 };
 
+/** Optional recovery-netting keys for a payout entry; absent when its batch had no offsets. */
+const recoveryFields = (batch?: { grossAmount?: number; recoveryOffsetTotal?: number; autoCompleted?: boolean }) => {
+  if (!batch) return {};
+  return {
+    ...(typeof batch.grossAmount === "number" ? { grossAmount: batch.grossAmount } : {}),
+    ...((batch.recoveryOffsetTotal ?? 0) > 0 ? { recoveryOffsetTotal: batch.recoveryOffsetTotal } : {}),
+    ...(batch.autoCompleted ? { autoCompleted: true } : {}),
+  };
+};
+
 // @desc    Get my payout history (tutor)
 // @route   GET /api/earnings/payouts
 // @access  Private (tutor)
@@ -361,6 +372,21 @@ export const getMyPayouts = async (req: AuthRequest, res: Response): Promise<voi
     if (row.payoutStatus === "paid") entry.paidAmount = roundMoney(entry.paidAmount + (row.tutorPayout || 0));
     byCurrency.set(currency, entry);
   }
+  // Recovery netting figures live on the payout batch, not the booking. Join this page's bookings to the
+  // authenticated tutor's own live batches (failed/cancelled batches had their offsets handed back) and expose
+  // only the aggregate figures: never recovery ids, sources, student identity or admin notes.
+  const batchByBooking = new Map<string, { grossAmount?: number; recoveryOffsetTotal?: number; autoCompleted?: boolean }>();
+  if (payouts.length > 0) {
+    const batches = await TutorPayout.find({
+      tutor: tutorId,
+      bookings: { $in: payouts.map(p => p._id) },
+      state: { $nin: ["failed", "cancelled"] },
+      $or: [{ recoveryOffsetTotal: { $gt: 0 } }, { autoCompleted: true }],
+    }).select("bookings grossAmount recoveryOffsetTotal autoCompleted").sort({ createdAt: 1 }).lean();
+    for (const batch of batches) {
+      for (const bookingId of batch.bookings) batchByBooking.set(String(bookingId), batch);
+    }
+  }
   const currencyTotals = Array.from(byCurrency.values()).sort((a, b) => a.currency.localeCompare(b.currency));
 
   const totalPayoutAmount = sumMoney(summaryRows.map(b => b.tutorPayout || 0));
@@ -397,6 +423,7 @@ export const getMyPayouts = async (req: AuthRequest, res: Response): Promise<voi
       payoutFailedAt: p.payoutFailedAt,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
+      ...recoveryFields(batchByBooking.get(String(p._id))),
     })),
   });
 };
