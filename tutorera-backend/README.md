@@ -7,7 +7,7 @@ REST API for TUTORERA's student-led tutoring marketplace.
 - MongoDB Atlas + Mongoose
 - JWT Authentication
 - Cloudinary (file uploads)
-- Nodemailer / Resend (emails)
+- SendPulse (transactional email via the durable email outbox)
 - RapidPay (payments)
 - Node.js-compatible hosted runtime
 
@@ -52,7 +52,8 @@ JWT_SECRET=<long random secret>
 PORT=5000
 JWT_EXPIRES_IN=<JWT duration>
 CLIENT_URL=https://tutorera.ac.pk
-RESEND_API_KEY=<Resend API key>
+SENDPULSE_API_KEY=<SendPulse API key>
+# Optional: SENDPULSE_FROM_EMAIL, SENDPULSE_FROM_NAME. EMAIL_PROVIDER defaults to sendpulse.
 CLOUDINARY_CLOUD_NAME=<Cloudinary cloud name>
 CLOUDINARY_API_KEY=<Cloudinary API key>
 CLOUDINARY_API_SECRET=<Cloudinary API secret>

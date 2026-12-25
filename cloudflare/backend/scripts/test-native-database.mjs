@@ -36,7 +36,6 @@ try {
       SCHEDULER_MODE: "disabled", ENABLE_SCHEDULED_JOBS: "false", CLOUDFLARE_NATIVE_RUNTIME: "true",
       // TEST-ONLY dummy so the fixture passes validateEnv() (default EMAIL_PROVIDER is sendpulse); never a real key.
       SENDPULSE_API_KEY: "test-only",
-      RESEND_API_KEY: "test-only", RESEND_WEBHOOK_SECRET: "test-only", RESEND: "test-only",
       CLOUDINARY_CLOUD_NAME: "test-only", CLOUDINARY_API_KEY: "test-only", CLOUDINARY_API_SECRET: "test-only",
       EMAIL_USER: "test-only", EMAIL_PASS: "test-only", GROQ_API_KEY: "test-only",
       GOOGLE_CLIENT_ID: "test-only", GOOGLE_CLIENT_SECRET: "test-only",

@@ -34,9 +34,9 @@ async function check() {
   const workerName = production ? "tutorera-backend" : "tutorera-backend-preview";
   const secrets = await cloudflare(`/accounts/${accountId}/workers/scripts/${workerName}/secrets`);
   const required = [
-    "MONGO_URI", "JWT_SECRET", "RESEND_API_KEY", "RESEND_WEBHOOK_SECRET",
+    "MONGO_URI", "JWT_SECRET", "SENDPULSE_API_KEY",
     "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET",
-    "EMAIL_USER", "EMAIL_PASS", "RESEND", "GROQ_API_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+    "EMAIL_USER", "GROQ_API_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
     "RAPID_GATEWAY_MERCHANT_ID", "RAPID_GATEWAY_CLIENT_SECRET", "RAPID_GATEWAY_WEBHOOK_SECRET",
     ...(!production ? ["PREVIEW_AUTH_TOKEN"] : []),
   ];

@@ -20,9 +20,9 @@ Before opening traffic to public users and search engines, the following infrast
 | **Backend** | `SWICH_USERNAME` | **YES** | Live production merchant username |
 | **Backend** | `SWICH_PASSWORD` | **YES** | Live production merchant password |
 | **Backend** | `SWICH_ACCOUNT_NO` | **YES** | Production Switch account number |
-| **Backend** | `RESEND_API_KEY` | **YES** | Production Resend API key (`re_...`) |
-| **Backend** | `RESEND_WEBHOOK_SECRET` | **YES** | Production Svix webhook secret (`whsec_...`) |
-| **Backend** | `RESEND_WEBHOOK_ENABLED` | Optional | `"true"` (Default) |
+| **Backend** | `SENDPULSE_API_KEY` | **YES** | Production SendPulse API key (outbound email provider; default `EMAIL_PROVIDER=sendpulse`) |
+| **Backend** | `SENDPULSE_FROM_EMAIL` / `SENDPULSE_FROM_NAME` | Optional | Sender identity (defaults: `noreply@tutorera.ac.pk` / `TUTORERA`) |
+| **Backend** | `RESEND_WEBHOOK_SECRET` | Only if `EMAIL_PROVIDER=resend` | Svix webhook secret (`whsec_...`) for the legacy `/webhooks/resend` route; not needed with SendPulse |
 | **Backend** | `ENABLE_DIRECT_BOOKING` | Optional | `"true"` or `"false"` (Feature flag governed) |
 | **Backend** | `MONGO_URI` | **YES** | MongoDB Atlas connection string with replica set & TLS |
 | **Frontend** | `NEXT_PUBLIC_API_URL` | **YES** | Production backend API endpoint (`https://api.tutorera.com/api/v1`) |
