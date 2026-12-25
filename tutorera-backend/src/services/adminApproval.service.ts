@@ -210,6 +210,28 @@ const EXECUTION_HANDLERS: Record<string, ExecutionHandler> = {
   "user.reinstate": executeUserReinstate,
 };
 
+/** True when approving this action type runs it automatically. */
+export function isExecutableApprovalAction(action: string): boolean {
+  return Object.prototype.hasOwnProperty.call(EXECUTION_HANDLERS, action);
+}
+
+async function recordExecutionOutcome(
+  reviewed: IAdminApprovalRequest,
+  executionStatus: "executed" | "failed" | "unsupported",
+  executionError?: string
+): Promise<void> {
+  reviewed.executionStatus = executionStatus;
+  reviewed.executionError = executionError;
+  try {
+    await AdminApprovalRequest.updateOne(
+      { _id: reviewed._id },
+      { $set: { executionStatus, ...(executionError ? { executionError } : {}) } }
+    );
+  } catch (err) {
+    logger.error({ err }, "[AdminApproval] could not persist execution outcome");
+  }
+}
+
 /**
  * Submit a new approval request. An admin may not approve their own request.
  * Returns the created request.
@@ -309,8 +331,10 @@ export async function reviewApprovalRequest(
 
   // Execute the approved action through the execution layer.
   if (input.decision === "approved") {
-    const handler = EXECUTION_HANDLERS[reviewed.action];
-    if (handler) {
+    const handler = isExecutableApprovalAction(reviewed.action) ? EXECUTION_HANDLERS[reviewed.action] : undefined;
+    if (!handler) {
+      await recordExecutionOutcome(reviewed, "unsupported");
+    } else {
       try {
         await handler(reviewed.payload || {}, input.reviewingAdminId, input.reviewingAdminName);
         await AuditLog.create({
@@ -321,6 +345,7 @@ export async function reviewApprovalRequest(
           targetId: String(reviewed._id),
           metadata: { action: reviewed.action, targetEntity: reviewed.targetEntity, targetId: reviewed.targetId },
         }).catch((err) => logger.error({ err }, "[AdminApproval] execution audit log failed"));
+        await recordExecutionOutcome(reviewed, "executed");
       } catch (execErr) {
         await AuditLog.create({
           action: `admin_approval_execution_failed_${reviewed.action.replace(/\./g, "_")}`,
@@ -331,6 +356,7 @@ export async function reviewApprovalRequest(
           metadata: { action: reviewed.action, error: execErr instanceof Error ? execErr.message : String(execErr) },
         }).catch((err) => logger.error({ err }, "[AdminApproval] execution failure audit log failed"));
         logger.error({ err: execErr }, `[AdminApproval] execution failed for request ${reviewed._id}`);
+        await recordExecutionOutcome(reviewed, "failed", execErr instanceof Error ? execErr.message : String(execErr));
       }
     }
   }

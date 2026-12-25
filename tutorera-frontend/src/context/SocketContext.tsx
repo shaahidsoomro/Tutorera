@@ -76,7 +76,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       newSocket.disconnect();
     };
-  }, [user]);
+  }, [user, token]);
 
   const markAsRead = async (id: string) => {
     const { default: api } = await import("@/lib/axios");

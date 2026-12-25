@@ -189,11 +189,23 @@ export const confirmChildAccount = async (req: AuthRequest, res: Response): Prom
     return;
   }
 
+  // T6: reserve the attempt atomically BEFORE comparing the code. The old
+  // read-then-write counter let concurrent guesses all pass the attempts check
+  // and exceed MAX_LINK_ATTEMPTS.
+  const reserved = await ParentLinkRequest.findOneAndUpdate(
+    { _id: linkRequest._id, parent: req.user._id, status: "pending", attempts: { $lt: MAX_LINK_ATTEMPTS }, expiresAt: { $gt: new Date() } },
+    { $inc: { attempts: 1 } },
+    { new: true }
+  ).select("+codeHash");
+  if (!reserved) {
+    res.status(410).json({ success: false, message: "This verification request has expired. Request a new code." });
+    return;
+  }
+  linkRequest.attempts = reserved.attempts;
+
   const suppliedHash = linkCodeHash(String(code));
   const matches = crypto.timingSafeEqual(Buffer.from(linkRequest.codeHash, "hex"), Buffer.from(suppliedHash, "hex"));
   if (!matches) {
-    linkRequest.attempts += 1;
-    await linkRequest.save();
     res.status(400).json({ success: false, message: "The verification code is incorrect.", attemptsRemaining: Math.max(0, MAX_LINK_ATTEMPTS - linkRequest.attempts) });
     return;
   }

@@ -10,6 +10,7 @@ import { AuthRequest as Request } from "../types";
 import {
   submitApprovalRequest,
   reviewApprovalRequest,
+  isExecutableApprovalAction,
   listPendingApprovals,
 } from "../services/adminApproval.service";
 import logger from "../config/logger";
@@ -60,7 +61,12 @@ export async function listApprovals(req: Request, res: Response): Promise<void> 
   const { action, targetEntity } = req.query as { action?: string; targetEntity?: string };
   try {
     const requests = await listPendingApprovals({ action, targetEntity });
-    res.json({ requests });
+    res.json({
+      requests: requests.map((r) => ({
+        ...(typeof r.toObject === "function" ? r.toObject() : r),
+        autoExecutes: isExecutableApprovalAction(r.action),
+      })),
+    });
   } catch (err) {
     logger.error({ err }, "[AdminApproval] list failed");
     res.status(500).json({ error: "Failed to list approvals" });
