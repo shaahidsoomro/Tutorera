@@ -286,16 +286,26 @@ export async function reviewApprovalRequest(
 
   if (!reviewed) throw new Error(`Request already ${request.status}`);
 
-  await AuditLog.create({
-    action: `admin_approval_${input.decision}`,
-    actor: input.reviewingAdminName,
-    actorId: input.reviewingAdminId,
-    entity: "AdminApprovalRequest",
-    targetId: String(reviewed._id),
-    metadata: { originalAction: reviewed.action, decision: input.decision, reviewNote: input.reviewNote },
-  }).catch((err) =>
-    logger.error({ err }, "[AdminApproval] audit log failed on review")
-  );
+  try {
+    await AuditLog.create({
+      action: `admin_approval_${input.decision}`,
+      actor: input.reviewingAdminName,
+      actorId: input.reviewingAdminId,
+      entity: "AdminApprovalRequest",
+      targetId: String(reviewed._id),
+      metadata: { originalAction: reviewed.action, decision: input.decision, reviewNote: input.reviewNote },
+    });
+  } catch (err) {
+    // An approval without an immutable audit event is not a valid governance
+    // transition. Best-effort compensation keeps the request reviewable while
+    // allowing the caller to surface the failure and retry safely.
+    logger.error({ err }, "[AdminApproval] audit log failed on review");
+    await AdminApprovalRequest.updateOne(
+      { _id: reviewed._id, status: input.decision },
+      { $set: { status: "pending" }, $unset: { reviewedByAdminId: 1, reviewedByAdminName: 1, reviewNote: 1, reviewedAt: 1 } }
+    );
+    throw new Error("Approval review could not be audited");
+  }
 
   // Execute the approved action through the execution layer.
   if (input.decision === "approved") {

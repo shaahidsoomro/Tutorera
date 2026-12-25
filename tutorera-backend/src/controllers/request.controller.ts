@@ -43,6 +43,8 @@ import {
   REQUEST_EXTENSION_DAYS,
 } from "../config/marketplace";
 
+import { IN_PERSON_TEACHING_MODE_VALUES, isInPersonTeachingMode } from "../utils/teachingMode";
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -122,6 +124,7 @@ export const createRequest = async (req: AuthRequest, res: Response): Promise<vo
   const request = await Request.create({
     student: req.user?._id,
     ...createData,
+    ...(createData.learner && req.user?.role === "parent" ? { parent: req.user._id } : {}),
     countryCode: market.countryCode,
     countryName: market.countryName,
     currency: market.currency,
@@ -273,8 +276,8 @@ export const getAllRequests = async (req: AuthRequest, res: Response): Promise<v
   if (teachingMode && teachingMode !== "all") {
     if (teachingMode === "online") {
       filter.teachingMode = { $in: ["online", "both"] };
-    } else if (teachingMode === "in_person" || teachingMode === "home") {
-      filter.teachingMode = { $in: ["in_person", "home", "both"] };
+    } else if (isInPersonTeachingMode(teachingMode)) {
+      filter.teachingMode = { $in: [...IN_PERSON_TEACHING_MODE_VALUES, "both"] };
     } else {
       filter.teachingMode = teachingMode;
     }
@@ -1067,8 +1070,10 @@ export async function finalizeBidAcceptance(bidId: string, io: any, amountPaid?:
         amount: fees.studentTotal, currency: bid.currency || request.currency || "PKR", session,
       });
 
+      const bookingParent = request.parent;
+      const bookingStudent = bookingParent ? (request.learner || request.student) : request.student;
       const bookingArr = await Booking.create([{
-        student: request.student,
+        student: bookingStudent,
         tutor: bid.tutor,
         request: request._id,
         bid: bid._id,
@@ -1093,9 +1098,7 @@ export async function finalizeBidAcceptance(bidId: string, io: any, amountPaid?:
         schedule: request.schedule,
         teachingMode: request.teachingMode,
         isFirstSession: existingBookingsCount === 0,
-        // B8: carry the parent through on parent-posted requests so the
-        // booking is findable by the parent and the learner is known.
-        ...(request.learner ? { parent: request.student } : {}),
+        ...(bookingParent ? { parent: bookingParent } : {}),
         // Payment already succeeded via the authorized payment gateway before this booking
         // was ever created — no manual confirmation step needed.
         paymentStatus: "confirmed",
@@ -1290,7 +1293,7 @@ export const createDirectBookingRequest = async (req: AuthRequest, res: Response
   }
   const request = await Request.create({
     student: studentId,
-    ...(isGuardianBooking ? { learner: studentId, learnerType: "child" as const } : {}),
+    ...(isGuardianBooking ? { learner: studentId, learnerType: "child" as const, parent: req.user?._id } : {}),
     subject,
     level,
     description,
@@ -1440,15 +1443,34 @@ export const rejectBid = async (req: AuthRequest, res: Response): Promise<void> 
     return;
   }
 
-  bid.status = "rejected";
-  await bid.save();
+  // B4: an offer whose checkout has started (or whose outcome is unknown) may
+  // still settle at the gateway. Refuse the rejection so a late payment cannot
+  // land on a rejected offer and strand the request in awaiting_payment.
+  if (bid.status === "payment_pending" && (bid.checkoutStartedAt || bid.paymentOutcomeUnknown)) {
+    res.status(409).json({ success: false, code: "PAYMENT_IN_PROGRESS", message: "A payment is being processed for this offer. It cannot be rejected until it completes or is reviewed by support." });
+    return;
+  }
 
-  // B4: If the request is awaiting payment (a bid was accepted and the student
-  // is paying), rejecting any bid leaves the request stuck in awaiting_payment
-  // forever. Reset it to receiving_offers so another bid can be accepted.
-  if (request.status === "awaiting_payment") {
-    request.status = "receiving_offers";
-    await request.save();
+  const wasPaymentHold = bid.status === "payment_pending";
+  const rejected = await Bid.updateOne(
+    { _id: bid._id, status: bid.status, checkoutStartedAt: { $exists: false }, paymentOutcomeUnknown: { $ne: true } },
+    { $set: { status: "rejected" }, $unset: { paymentPendingExpiresAt: "", paymentReservationId: "", paymentOutcomeUnknown: "" } }
+  );
+  if (!rejected.matchedCount) {
+    res.status(409).json({ success: false, code: "OFFER_CHANGED", message: "This offer changed. Refresh and try again." });
+    return;
+  }
+  bid.status = "rejected";
+
+  // Only releasing the offer actually being held frees the request. Rejecting
+  // some other offer while one is being paid must not disturb that payment.
+  if (wasPaymentHold) {
+    await Booking.updateMany({ bid: bid._id, paymentStatus: "pending", status: "upcoming" }, { $set: { status: "cancelled", cancelReason: "Offer rejected before payment" } });
+    await Request.updateOne(
+      { _id: request._id, status: "awaiting_payment", acceptedOffer: bid._id },
+      { $set: { status: "open" }, $unset: { acceptedOffer: "", finalAgreedRate: "" } }
+    );
+    request.status = request.status === "awaiting_payment" && String(request.acceptedOffer || "") === String(bid._id) ? "open" : request.status;
   }
 
   if (request.isDirect && isTargetTutorDecline) {
@@ -1506,8 +1528,8 @@ export const getPublicRequestsPreview = async (req: ExpressRequest, res: Respons
   if (teachingMode && teachingMode !== "all") {
     if (teachingMode === "online") {
       filter.teachingMode = { $in: ["online", "both"] };
-    } else if (teachingMode === "in_person" || teachingMode === "home") {
-      filter.teachingMode = { $in: ["in_person", "home", "both"] };
+    } else if (isInPersonTeachingMode(teachingMode)) {
+      filter.teachingMode = { $in: [...IN_PERSON_TEACHING_MODE_VALUES, "both"] };
     } else {
       filter.teachingMode = String(teachingMode);
     }
@@ -1662,6 +1684,9 @@ export const repostRequest = async (req: AuthRequest, res: Response): Promise<vo
   // Create fresh request document, preserving old request for analytics
   const newRequest = await Request.create({
     student: oldRequest.student,
+    learner: oldRequest.learner,
+    learnerType: oldRequest.learnerType,
+    parent: oldRequest.parent,
     subject: oldRequest.subject,
     level: oldRequest.level,
     description: req.body?.description || oldRequest.description,

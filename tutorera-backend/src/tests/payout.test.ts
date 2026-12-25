@@ -66,6 +66,16 @@ jest.mock("../models/GuaranteeClaim.model", () => ({
   },
 }));
 
+// Recovery netting has its own DB-backed suite (tutor-recovery.test.ts); here there are no receivables.
+jest.mock("../services/tutorRecovery.service", () => ({
+  __esModule: true,
+  RecoveryError: class RecoveryError extends Error { constructor(public statusCode: number, public code: string, m: string) { super(m); } },
+  applyRecoveryOffsets: jest.fn().mockResolvedValue({ offsets: [], total: 0 }),
+  reverseRecoveryOffsets: jest.fn().mockResolvedValue(0),
+  activatePendingRecoveries: jest.fn().mockResolvedValue(0),
+  cancelPendingRecoveries: jest.fn().mockResolvedValue([]),
+}));
+
 jest.mock("mongoose", () => {
   const actual = jest.requireActual("mongoose");
   return { ...actual, startSession: jest.fn() };
@@ -305,6 +315,13 @@ describe("markPayoutFailed", () => {
   it("throws when adminNote is blank", async () => {
     await expect(markPayoutFailed({ transferRef: "PYOUT-TEST", adminId: "abc", adminNote: "  " }))
       .rejects.toThrow("adminNote is required");
+  });
+
+  it("refuses to fail a payout whose transfer was already initiated (money may have been sent)", async () => {
+    (TutorPayout.findOne as jest.Mock).mockResolvedValue({ ...mockPayout, state: "initiated", save: jest.fn().mockResolvedValue(undefined) });
+    await expect(markPayoutFailed({ transferRef: "PYOUT-TEST", adminId: tutorId.toString(), adminNote: "Bank refused" }))
+      .rejects.toThrow(/cannot be failed from state initiated/);
+    expect(Booking.updateMany).not.toHaveBeenCalled();
   });
 
   it("returns bookings to payoutStatus=pending on failure", async () => {

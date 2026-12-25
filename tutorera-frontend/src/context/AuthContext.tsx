@@ -53,6 +53,7 @@ interface AuthContextType {
   forgotPassword: (email: string) => Promise<string>;
   resetPassword: (email: string, otp: string, newPassword: string) => Promise<string>;
   logout: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
@@ -65,10 +66,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     api
       .get("/auth/me")
-      .then((res) => setUser(res.data.user))
+      .then((res) => {
+        setUser(res.data.user);
+        setToken(res.data.token ?? null);
+      })
       .catch(() => setUser(null))
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (token) api.defaults.headers.common.Authorization = `Bearer ${token}`;
+    else delete api.defaults.headers.common.Authorization;
+  }, [token]);
 
   const login = async (email: string, password: string): Promise<User> => {
     const res = await api.post("/auth/login", { email, password });
@@ -118,6 +127,26 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return res.data.message;
   };
 
+  // The backend revokes every earlier session on a password change and returns a
+  // fresh token (also set as the httpOnly cookie) for this device. Store it the same
+  // way login does so the caller stays signed in; other devices are signed out.
+  const changePassword = async (currentPassword: string, newPassword: string): Promise<string> => {
+    const res = await api.patch("/auth/change-password", { currentPassword, newPassword });
+    if (res.data?.token) {
+      setToken(res.data.token);
+    } else {
+      // No token in the response: the cookie was still refreshed server-side, so re-sync.
+      try {
+        const me = await api.get("/auth/me");
+        setUser(me.data.user);
+        setToken(me.data.token ?? null);
+      } catch {
+        // The next authenticated request will surface an expired session.
+      }
+    }
+    return res.data?.message || "Password changed successfully";
+  };
+
   const logout = async () => {
     setUser(null);
     setToken(null);
@@ -141,6 +170,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         forgotPassword,
         resetPassword,
         logout,
+        changePassword,
       }}
     >
       {children}

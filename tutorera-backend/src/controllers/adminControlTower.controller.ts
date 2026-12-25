@@ -10,6 +10,7 @@ import Booking from "../models/Booking.model";
 import TutorProfile from "../models/TutorProfile.model";
 import User from "../models/User.model";
 import SafetyCase from "../models/SafetyCase.model";
+import Counter from "../models/Counter.model";
 import AccountEnforcement from "../models/AccountEnforcement.model";
 import FeeConfig from "../models/FeeConfig.model";
 import MarketConfig from "../models/MarketConfig.model";
@@ -27,6 +28,8 @@ import { logAudit } from "../utils/logAudit";
 import ScheduledJobLease from "../models/ScheduledJobLease.model";
 import ScheduledJobRun from "../models/ScheduledJobRun.model";
 import { JOB_SCHEDULES } from "../config/scheduledJobs";
+import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
+import { sumMoney, roundMoney } from "../utils/money";
 
 // ─── 1. Control Tower Operational Pulse & Action Triage ───────────────────────
 
@@ -45,6 +48,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     failedPayments,
     openSafetyCases,
     disputedBookings,
+    staleCheckoutHolds,
     atRiskItems,
   ] = await Promise.all([
     Request.countDocuments({
@@ -68,6 +72,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     Booking.countDocuments({ paymentStatus: "failed" }),
     SafetyCase.countDocuments({ status: { $in: ["open", "under_investigation"] } }),
     Booking.countDocuments({ paymentStatus: "disputed" }),
+    countStaleCheckoutHolds(now),
     AtRiskRequestService.getAtRiskRequests(15, _req.app.get("io")),
   ]);
 
@@ -146,6 +151,18 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
     });
   }
 
+  if (staleCheckoutHolds > 0) {
+    urgentActions.push({
+      id: "stale-checkout-holds",
+      type: "finance",
+      severity: "high",
+      title: `${staleCheckoutHolds} checkout hold${staleCheckoutHolds !== 1 ? "s" : ""} past expiry awaiting review`,
+      detail: "Held checkouts are never auto-released; check payment evidence before resolving.",
+      link: "/admin/reconciliation",
+      actionLabel: "Review Holds",
+    });
+  }
+
   res.json({
     success: true,
     pulse: {
@@ -158,6 +175,7 @@ export const getControlTowerPulse = async (_req: AuthRequest, res: Response): Pr
       failedPayments,
       openSafetyCases,
       disputedBookings,
+      staleCheckoutHolds,
     },
     urgentActions,
     atRiskPreview: atRiskItems.slice(0, 5),
@@ -320,7 +338,8 @@ export const getFinanceReconciliation = async (req: AuthRequest, res: Response):
       .limit(limitNum)
       .lean(),
     PaymentLedger.aggregate([
-      { $group: { _id: "$status", count: { $sum: 1 }, grossAmount: { $sum: "$grossAmount" }, platformNet: { $sum: "$platformNet" }, tutorPayable: { $sum: "$tutorPayable" } } },
+      { $group: { _id: { status: "$status", currency: "$currency" }, count: { $sum: 1 }, grossAmount: { $sum: "$grossAmount" }, platformNet: { $sum: "$platformNet" }, tutorPayable: { $sum: "$tutorPayable" } } },
+      { $sort: { "_id.status": 1, "_id.currency": 1 } },
     ]),
     PaymentLedger.find()
       .populate("student", "name email")
@@ -351,10 +370,9 @@ export const getFinanceReconciliation = async (req: AuthRequest, res: Response):
       totalsByCurrency[currency] = { gmv: 0, tutorNet: 0, platformGross: 0 };
     }
     const t = totalsByCurrency[currency];
-    const gmv = b.studentTotal || b.subtotal || 0;
-    t.gmv += gmv;
-    t.tutorNet += b.tutorNet || 0;
-    t.platformGross += (b.studentFee || 0) + (b.tutorFee || b.platformFee || 0);
+    t.gmv = roundMoney(t.gmv + (b.studentTotal || b.subtotal || 0));
+    t.tutorNet = roundMoney(t.tutorNet + (b.tutorNet || 0));
+    t.platformGross = roundMoney(t.platformGross + (b.studentFee || 0) + (b.tutorFee || b.platformFee || 0));
   }
 
   res.json({
@@ -368,14 +386,17 @@ export const getFinanceReconciliation = async (req: AuthRequest, res: Response):
       netPlatformSettlement: null, // unavailable until actual gateway settlement fees are supplied
       gatewayFeeEstimateAvailable: false,
       ledger: ledgerStatusRows.reduce((acc, row) => {
-        acc[row._id || "unknown"] = {
+        const key = `${row._id?.status || "unknown"}:${row._id?.currency || "USD"}`;
+        acc[key] = {
+          status: row._id?.status || "unknown",
+          currency: row._id?.currency || "USD",
           count: row.count,
           grossAmount: row.grossAmount,
           platformNet: row.platformNet,
           tutorPayable: row.tutorPayable,
         };
         return acc;
-      }, {} as Record<string, { count: number; grossAmount: number; platformNet: number; tutorPayable: number }>),
+      }, {} as Record<string, { status: string; currency: string; count: number; grossAmount: number; platformNet: number; tutorPayable: number }>),
     },
     ledger: recentLedgerRows,
     bookings: bookings.map((b) => {
@@ -510,16 +531,42 @@ export const listSafetyCases = async (req: AuthRequest, res: Response): Promise<
 
 export const createSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
   const year = new Date().getFullYear();
-  let caseId = "";
-  let created = false;
+  const counter = await Counter.findOneAndUpdate(
+    { _id: `safety-case-${year}` },
+    { $inc: { seq: 1 } },
+    { upsert: true, new: true },
+  );
+  const caseId = `CASE-${year}-${String(counter.seq).padStart(4, "0")}`;
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const count = await SafetyCase.countDocuments({ caseId: new RegExp(`^CASE-${year}-`) });
-    caseId = `CASE-${year}-${String(count + 1).padStart(4, "0")}`;
-
-    try {
+  try {
+    await SafetyCase.create({
+      caseId,
+      reporter: req.user?._id,
+      reportedUser: req.body.reportedUserId,
+      booking: req.body.bookingId,
+      request: req.body.requestId,
+      category: req.body.category,
+      severity: req.body.severity || "medium",
+      evidence: req.body.evidence || [],
+      internalNotes: req.body.initialNote
+        ? [{ author: req.user?._id, text: req.body.initialNote, createdAt: new Date() }]
+        : [],
+    });
+  } catch (error: any) {
+    if (error.code === 11000) {
+      // Extremely rare: counter advanced but create collided. Retry once.
+      const next = await Counter.findOneAndUpdate(
+        { _id: `safety-case-${year}` },
+        { $inc: { seq: 1 } },
+        { new: true },
+      );
+      if (!next) {
+        res.status(500).json({ success: false, message: "Failed to create safety case. Please retry." });
+        return;
+      }
+      const retryId = `CASE-${year}-${String(next.seq).padStart(4, "0")}`;
       await SafetyCase.create({
-        caseId,
+        caseId: retryId,
         reporter: req.user?._id,
         reportedUser: req.body.reportedUserId,
         booking: req.body.bookingId,
@@ -531,17 +578,11 @@ export const createSafetyCase = async (req: AuthRequest, res: Response): Promise
           ? [{ author: req.user?._id, text: req.body.initialNote, createdAt: new Date() }]
           : [],
       });
-      created = true;
-      break;
-    } catch (error: any) {
-      if (error.code === 11000) continue;
-      throw error;
+      const newCase = await SafetyCase.findOne({ caseId: retryId });
+      res.status(201).json({ success: true, case: newCase });
+      return;
     }
-  }
-
-  if (!created) {
-    res.status(500).json({ success: false, message: "Failed to create safety case. Please retry." });
-    return;
+    throw error;
   }
 
   const newCase = await SafetyCase.findOne({ caseId });
@@ -555,6 +596,11 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
   const safetyCase = await SafetyCase.findById(id).populate("booking");
   if (!safetyCase) {
     res.status(404).json({ success: false, message: "Safety case not found" });
+    return;
+  }
+
+  if (safetyCase.caseType === "billing_dispute") {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
     return;
   }
 
@@ -606,6 +652,7 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
           const previousStatus = reportedUser.accountStatus || "active";
           reportedUser.isActive = false;
           reportedUser.accountStatus = actionTaken === "account_banned" ? "banned" : "suspended";
+          reportedUser.sessionInvalidBefore = new Date();
           await reportedUser.save({ session, validateBeforeSave: false });
 
           await AccountEnforcement.create([{
@@ -748,6 +795,11 @@ export const updateSafetyCaseStatus = async (req: AuthRequest, res: Response): P
     return;
   }
 
+  if (safetyCase.caseType === "billing_dispute" && ["action_taken", "dismissed"].includes(status)) {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
+    return;
+  }
+
   if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
     res.status(409).json({
       success: false,
@@ -779,6 +831,11 @@ export const dismissSafetyCase = async (req: AuthRequest, res: Response): Promis
   const safetyCase = await SafetyCase.findById(id);
   if (!safetyCase) {
     res.status(404).json({ success: false, message: "Safety case not found" });
+    return;
+  }
+
+  if (safetyCase.caseType === "billing_dispute") {
+    res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
     return;
   }
 
@@ -868,7 +925,21 @@ export const getFeeConfig = async (_req: AuthRequest, res: Response): Promise<vo
 };
 
 export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { countryCode = "GLOBAL", currency = "USD", studentFeePercent, tutorFeePercent, minimumFee, maximumFee, taxPercent, gatewayFeePercent, gatewayFixedFee, notes } = req.body;
+  const { studentFeePercent, tutorFeePercent, minimumFee, maximumFee, taxPercent, gatewayFeePercent, gatewayFixedFee, notes } = req.body;
+
+  // Resolve the market being edited. The admin fee page does not send
+  // countryCode/currency; it edits the config that getFeeConfig displays (the
+  // most recently updated active one), so default to that market instead of a
+  // fixed GLOBAL/USD, which would create a second active config in the wrong
+  // currency next to it. Explicit values always win.
+  const requestedCountry = typeof req.body.countryCode === "string" && req.body.countryCode.trim() ? req.body.countryCode.trim() : undefined;
+  const requestedCurrency = typeof req.body.currency === "string" && req.body.currency.trim() ? req.body.currency.trim().toUpperCase() : undefined;
+  const baseFilter: Record<string, unknown> = { isActive: true };
+  if (requestedCountry) baseFilter.countryCode = requestedCountry;
+  if (requestedCurrency) baseFilter.currency = requestedCurrency;
+  const base = await FeeConfig.findOne(baseFilter).sort("-updatedAt").lean();
+  const countryCode = requestedCountry ?? base?.countryCode ?? "GLOBAL";
+  const currency = requestedCurrency ?? base?.currency ?? "USD";
 
   // Build the update object from only the fields the caller provided, so
   // missing fields keep their existing values instead of resetting to
@@ -934,9 +1005,8 @@ export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<
   // maximumFee must be >= minimumFee when both are provided; when only one
   // is provided, compare against the existing active config for this market.
   if (minimumFee !== undefined || maximumFee !== undefined) {
-    const existing = await FeeConfig.findOne({ countryCode, currency, isActive: true }).lean<{ minimumFee?: number; maximumFee?: number }>();
-    const effMin = minimumFee !== undefined ? (values.minimumFee as number) : existing?.minimumFee ?? 0;
-    const effMax = maximumFee !== undefined ? (values.maximumFee as number) : existing?.maximumFee ?? 5000;
+    const effMin = minimumFee !== undefined ? (values.minimumFee as number) : base?.minimumFee ?? 0;
+    const effMax = maximumFee !== undefined ? (values.maximumFee as number) : base?.maximumFee ?? 5000;
     if (effMax < effMin) {
       res.status(400).json({ success: false, message: "maximumFee must be greater than or equal to minimumFee." });
       return;
@@ -961,6 +1031,19 @@ export const updateFeeConfig = async (req: AuthRequest, res: Response): Promise<
         version: nextVersion,
         countryCode,
         currency,
+        // Carry forward every rate the caller did not send, so a partial save
+        // never resets them to schema defaults.
+        ...(base && base.countryCode === countryCode && base.currency === currency
+          ? {
+              studentFeePercent: base.studentFeePercent,
+              tutorFeePercent: base.tutorFeePercent,
+              minimumFee: base.minimumFee,
+              maximumFee: base.maximumFee,
+              taxPercent: base.taxPercent,
+              gatewayFeePercent: base.gatewayFeePercent,
+              gatewayFixedFee: base.gatewayFixedFee,
+            }
+          : {}),
         ...values,
         notes: notes || "Updated via Admin Console",
         isActive: true,
@@ -1184,6 +1267,14 @@ export const promoteUser = async (req: AuthRequest, res: Response): Promise<void
     return;
   }
 
+  // There is no implicit admin role: promoting to admin must name one (or the
+  // target must already hold one), otherwise the account would be an admin
+  // with no defined scope.
+  if (role === "admin" && !adminRole && !target.adminRole) {
+    res.status(400).json({ success: false, message: "adminRole is required when promoting a user to admin." });
+    return;
+  }
+
   const prevRole = target.role;
   const prevAdminRole = target.adminRole;
 
@@ -1299,7 +1390,7 @@ export const moderateUser = async (req: AuthRequest, res: Response): Promise<voi
 export const getStudent360 = async (req: AuthRequest, res: Response): Promise<void> => {
   const { id } = req.params;
   const user = await User.findById(id).select("-password").lean();
-  if (!user) {
+  if (!user || user.role !== "student") {
     res.status(404).json({ success: false, message: "Student not found" });
     return;
   }
@@ -1309,9 +1400,16 @@ export const getStudent360 = async (req: AuthRequest, res: Response): Promise<vo
     Booking.find({ student: id }).populate("tutor", "name email").sort("-createdAt").lean(),
   ]);
 
-  const totalSpent = bookings
+  const totalSpent = sumMoney(bookings
     .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
-    .reduce((s, b) => s + (b.studentTotal || b.subtotal || 0), 0);
+    .map((b) => b.studentTotal || b.subtotal || 0));
+  const spendByCurrency = bookings
+    .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
+    .reduce<Record<string, number>>((totals, booking: any) => {
+      const currency = booking.currency || "USD";
+      totals[currency] = roundMoney((totals[currency] || 0) + (booking.studentTotal || booking.subtotal || 0));
+      return totals;
+    }, {});
 
   res.json({
     success: true,
@@ -1320,6 +1418,7 @@ export const getStudent360 = async (req: AuthRequest, res: Response): Promise<vo
       requests,
       bookings,
       lifetimeSpend: totalSpent,
+      lifetimeSpendByCurrency: Object.entries(spendByCurrency).map(([currency, amount]) => ({ currency, amount })),
       totalRequestsCount: requests.length,
       completedBookingsCount: bookings.filter((b) => b.status === "completed").length,
     },
@@ -1341,9 +1440,11 @@ export const getTutor360 = async (req: AuthRequest, res: Response): Promise<void
 
   const acceptedBids = bids.filter((b) => b.status === "accepted").length;
   const winRate = bids.length ? Math.round((acceptedBids / bids.length) * 100) : 0;
-  const totalEarnings = bookings
-    .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
-    .reduce((s, b) => s + (b.tutorNet || b.tutorPayout || 0), 0);
+  const totalEarnings = sumMoney(
+    bookings
+      .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
+      .map((b) => b.tutorNet || b.tutorPayout || 0)
+  );
 
   res.json({
     success: true,
@@ -1546,7 +1647,7 @@ export const getGlobalAnalytics = async (req: AuthRequest, res: Response) => {
     totalTutors: countries.reduce((s, c) => s + c.totalTutors, 0),
     totalStudents: countries.reduce((s, c) => s + c.totalStudents, 0),
     totalBookings: countries.reduce((s, c) => s + c.totalBookings, 0),
-    totalRevenueUSD: countries.reduce((s, c) => s + c.totalRevenueUSD, 0),
+    totalRevenueUSD: sumMoney(countries.map((c) => c.totalRevenueUSD)),
     countries,
   });
 };

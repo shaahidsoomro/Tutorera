@@ -102,6 +102,7 @@ const navSections: NavSection[] = [
       { href: "/admin/tutors",             label: "Tutors Directory",   icon: <BookOpen size={17} />,        permission: "tutor.read" },
       { href: "/admin/applications",       label: "Applications",       icon: <ClipboardList size={17} />,   permission: "tutor.read" },
       { href: "/admin/verifications",      label: "Verifications",      icon: <ShieldCheck size={17} />,     permission: "tutor.verify" },
+      { href: "/admin/tutor-reverification", label: "Re-verification",   icon: <ClipboardList size={17} />,   permission: "tutor.read" },
       { href: "/admin/tutor-ratings",      label: "Tutor Ratings",      icon: <Star size={17} />,            permission: "tutor.read" },
       { href: "/admin/supply-gaps",        label: "Supply Gaps",        icon: <TrendingDown size={17} />,    permission: "analytics.read" },
       { href: "/admin/liquidity",          label: "Liquidity Scores",   icon: <ActivitySquare size={17} />,  permission: "analytics.read" },
@@ -121,6 +122,7 @@ const navSections: NavSection[] = [
       { href: "/admin/payouts",            label: "Payouts",            icon: <Banknote size={17} />,        permission: "payout.read" },
       { href: "/admin/payout-batches",     label: "Payout Batches",     icon: <ClipboardList size={17} />,  permission: "payout.read" },
       { href: "/admin/refunds",            label: "Refund Requests",    icon: <ShieldCheck size={17} />,     permission: "claims.read" },
+      { href: "/admin/tutor-recoveries",   label: "Tutor Recoveries",   icon: <Banknote size={17} />,        permission: "payout.read" },
       { href: "/admin/reconciliation",     label: "Reconciliation",     icon: <Calculator size={17} />,      permission: "finance.reconcile" },
       { href: "/admin/fee-config",         label: "Fee Config",         icon: <Sliders size={17} />,         permission: "finance.fee_configure" },
       { href: "/admin/payment-providers",  label: "Payment Providers",  icon: <Zap size={17} />,             permission: "finance.fee_configure" },
@@ -132,6 +134,7 @@ const navSections: NavSection[] = [
     items: [
       { href: "/admin/safety-cases",       label: "Safety Cases",       icon: <ShieldAlert size={17} />,     badge: "Cases",              permission: "safety.read" },
       { href: "/admin/disputes",           label: "Disputes",           icon: <AlertTriangle size={17} />,   badge: "Action",             permission: "claims.read" },
+      { href: "/admin/billing-disputes",   label: "Billing Disputes",   icon: <Scale size={17} />,           badge: "SLA",                permission: "claims.read" },
       { href: "/admin/guarantee-claims",   label: "Guarantee Claims",   icon: <Shield size={17} />,          permission: "claims.read" },
       { href: "/admin/agreements",         label: "Legal Agreements",   icon: <Scale size={17} />,           permission: "safety.read" },
     ],
@@ -191,7 +194,7 @@ const navSections: NavSection[] = [
       { href: "/admin/audit-logs",         label: "Audit Logs",         icon: <FileText size={17} />,        permission: "audit.read" },
       { href: "/admin/data-integrity",     label: "Data Integrity",     icon: <ShieldAlert size={17} />,     permission: "audit.read" },
       { href: "/admin/system-health",      label: "System Health",      icon: <Activity size={17} />,        permission: "system.monitor" },
-      { href: "/admin/supervisor-agent",   label: "Supervisor Agent",   icon: <Brain size={17} />,           permission: "analytics.read" },
+      { href: "/admin/supervisor-agent",   label: "Supervisor Agent",   icon: <Brain size={17} />,           permission: "agent.manage" },
     ],
   },
 ];

@@ -26,6 +26,9 @@ export interface IBid extends Document {
   paymentReservationId?: string;
   paymentOutcomeUnknown?: boolean;
   checkoutStartedAt?: Date;
+  /** Alert tracking only (stale-checkout-digest); never read for money decisions. */
+  staleAlertedAt?: Date;
+  staleCriticalAlertedAt?: Date;
   feeQuote?: MarketplaceFeeQuote;
   isDirect: boolean;
   shortlistedAt?: Date;
@@ -66,6 +69,8 @@ const bidSchema = new Schema<IBid>(
     paymentReservationId: { type: String },
     paymentOutcomeUnknown: { type: Boolean, default: false },
     checkoutStartedAt: { type: Date },
+    staleAlertedAt: { type: Date },
+    staleCriticalAlertedAt: { type: Date },
     feeQuote: { type: Schema.Types.Mixed },
     isDirect: { type: Boolean, default: false },
     shortlistedAt: { type: Date },

@@ -5,7 +5,6 @@ import Booking from "../models/Booking.model";
 import BookedSlot from "../models/BookedSlot.model";
 import Bid from "../models/Bid.model";
 import RequestModel from "../models/Request.model";
-import SafetyCase from "../models/SafetyCase.model";
 import { creditReferrerOnFirstBooking } from "../controllers/referral.controller";
 import sendEmail from "../utils/sendEmail";
 import { bookingCancelledEmail } from "../utils/emailTemplates";
@@ -440,49 +439,49 @@ export const acceptReschedule = async (req: AuthRequest, res: Response): Promise
   const { proposedStartAt, proposedEndAt, proposedBy } = booking.rescheduleProposal;
   const proposerId = proposedBy?.toString() ??
     (booking.student.toString() === userId?.toString() ? booking.tutor.toString() : booking.student.toString());
-  const oldStart = booking.scheduledStartAt;
-  const oldEnd = booking.scheduledEndAt;
-  const oldProposal = booking.rescheduleProposal ? { ...booking.rescheduleProposal } : undefined;
-  booking.scheduledStartAt = proposedStartAt;
-  booking.scheduledEndAt = proposedEndAt;
-  booking.rescheduleProposal = undefined;
-  await booking.save({ validateModifiedOnly: true });
-
-  // B7: Release the old BookedSlot and claim the new one so the old time
-  // cannot be double-booked and the new time is blocked.
-  const slot = await BookedSlot.findOne({ booking: booking._id });
-  if (slot) {
-    await BookedSlot.deleteOne({ _id: slot._id });
-    const newStartAt = proposedStartAt!;
-    const newEndAt = proposedEndAt!;
-    const date = new Date(newStartAt);
-    date.setUTCHours(0, 0, 0, 0);
-    const startTime = newStartAt.toISOString().slice(11, 16);
-    const endTime = newEndAt.toISOString().slice(11, 16);
-    const overlap = await BookedSlot.findOne({
-      tutor: booking.tutor,
-      $or: [
-        { startAt: { $lt: newEndAt }, endAt: { $gt: newStartAt } },
-        { startAt: { $exists: false }, date, startTime: { $lt: endTime }, endTime: { $gt: startTime } },
-      ],
+  const newStartAt = proposedStartAt!;
+  const newEndAt = proposedEndAt!;
+  const session = await mongoose.startSession();
+  try {
+    // B7: booking times, the old BookedSlot and the new claim change together
+    // or not at all. A tutor-level lock write serialises concurrent claimants.
+    await session.withTransaction(async () => {
+      const claimed = await Booking.updateOne(
+        { _id: booking._id, status: "upcoming", "rescheduleProposal.proposedBy": proposedBy },
+        { $set: { scheduledStartAt: newStartAt, scheduledEndAt: newEndAt }, $unset: { rescheduleProposal: "" } },
+        { session }
+      );
+      if (!claimed.matchedCount) throw Object.assign(new Error("This reschedule proposal changed. Refresh and try again."), { statusCode: 409 });
+      const slot = await BookedSlot.findOne({ booking: booking._id }).session(session);
+      if (!slot) return;
+      const lock = await User.collection.updateOne({ _id: booking.tutor }, { $inc: { bookingSlotLockVersion: 1 } }, { session });
+      if (lock.matchedCount !== 1) throw Object.assign(new Error("Tutor is not available for booking."), { statusCode: 409 });
+      const date = new Date(newStartAt);
+      date.setUTCHours(0, 0, 0, 0);
+      const startTime = newStartAt.toISOString().slice(11, 16);
+      const endTime = newEndAt.toISOString().slice(11, 16);
+      const overlap = await BookedSlot.findOne({
+        _id: { $ne: slot._id },
+        tutor: booking.tutor,
+        $or: [
+          { startAt: { $lt: newEndAt }, endAt: { $gt: newStartAt } },
+          { startAt: { $exists: false }, date, startTime: { $lt: endTime }, endTime: { $gt: startTime } },
+        ],
+      }).session(session);
+      if (overlap) throw Object.assign(new Error("The proposed time collides with an existing lesson slot."), { statusCode: 409 });
+      slot.set({ date, startTime, endTime, startAt: newStartAt, endAt: newEndAt });
+      await slot.save({ session });
     });
-    if (!overlap) {
-      await BookedSlot.create([{
-        tutor: booking.tutor, student: booking.student, booking: booking._id,
-        date, startTime, endTime,
-        timezone: booking.timezone || "UTC",
-        startAt: newStartAt, endAt: newEndAt,
-      }]);
-    } else {
-      // New slot collides — revert the booking times and keep the proposal
-      booking.scheduledStartAt = oldStart;
-      booking.scheduledEndAt = oldEnd;
-      booking.rescheduleProposal = oldProposal;
-      await booking.save({ validateModifiedOnly: true });
-      res.status(409).json({ success: false, message: "The proposed time collides with an existing lesson slot." });
+  } catch (error: any) {
+    if (error?.statusCode === 409 || error?.code === 11000) {
+      res.status(409).json({ success: false, message: error?.statusCode ? error.message : "The proposed time collides with an existing lesson slot." });
       return;
     }
+    throw error;
+  } finally {
+    await session.endSession();
   }
+  const rescheduled = await Booking.findById(booking._id);
   await sendNotification(req.app.get("io"), proposerId, {
     title: "Reschedule Accepted",
     message: `Your reschedule proposal was accepted. The session is now rescheduled.`,
@@ -499,7 +498,7 @@ export const acceptReschedule = async (req: AuthRequest, res: Response): Promise
     metadata: { newStartAt: proposedStartAt, newEndAt: proposedEndAt },
   });
 
-  res.status(200).json({ success: true, message: "Session rescheduled successfully.", booking });
+  res.status(200).json({ success: true, message: "Session rescheduled successfully.", booking: rescheduled });
 };
 
 // @desc    Reject a pending reschedule proposal
@@ -544,70 +543,5 @@ export const rejectReschedule = async (req: AuthRequest, res: Response): Promise
   res.status(200).json({ success: true, message: "Reschedule proposal declined. Original time stands." });
 };
 
-// @desc    Student raises a dispute on a booking
-// @route   POST /api/bookings/:id/dispute
-// @access  Private (student)
-export const raiseBookingDispute = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { reason, details } = req.body;
-  const userId = req.user?._id;
-
-  if (!reason || typeof reason !== "string" || reason.trim().length < 5) {
-    res.status(400).json({ success: false, message: "Please provide a reason for the dispute (min 5 characters)." });
-    return;
-  }
-
-  const booking = await Booking.findById(req.params.id);
-  if (!booking) {
-    res.status(404).json({ success: false, message: "Booking not found." });
-    return;
-  }
-
-  const isStudent = booking.student.toString() === userId?.toString();
-  const isTutor = booking.tutor.toString() === userId?.toString();
-  if (!isStudent && !isTutor) {
-    res.status(403).json({ success: false, message: "You are not a party to this booking." });
-    return;
-  }
-
-  if (["cancelled"].includes(booking.status)) {
-    res.status(400).json({ success: false, message: "Disputes cannot be raised on cancelled bookings." });
-    return;
-  }
-
-  const existingCase = await SafetyCase.findOne({ booking: booking._id });
-  if (existingCase) {
-    res.status(409).json({ success: false, message: "A dispute is already open for this booking.", caseId: existingCase.caseId });
-    return;
-  }
-
-  const reportedUserId = isStudent ? booking.tutor : booking.student;
-  const caseId = `SC-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-
-  const safetyCase = await SafetyCase.create({
-    caseId,
-    reporter: userId,
-    reportedUser: reportedUserId,
-    booking: booking._id,
-    category: "student_protection",
-    severity: "medium",
-    evidence: details ? [{ type: "message", note: details.slice(0, 2000), submittedAt: new Date() }] : [],
-    internalNotes: [{ author: userId, text: `Dispute raised by ${isStudent ? "student" : "tutor"}: ${reason.trim()}`, createdAt: new Date() }],
-  });
-
-  await Booking.findByIdAndUpdate(booking._id, { $set: { paymentStatus: "disputed" } });
-
-  await logAudit({
-    action: "booking_dispute_raised",
-    actor: req.user?.name ?? "Unknown",
-    actorId: userId?.toString(),
-    entity: "Booking",
-    targetId: booking._id.toString(),
-    metadata: { caseId, reason: reason.trim() },
-  });
-
-  res.status(201).json({
-    success: true,
-    message: "Dispute raised. Our team will review it within 24–48 hours.",
-    caseId: safetyCase.caseId,
-  });
-};
+// Billing disputes (student/parent/tutor) live in billingDispute.controller.ts; re-exported for existing imports.
+export { raiseBookingDispute } from "./billingDispute.controller";

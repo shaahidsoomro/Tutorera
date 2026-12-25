@@ -113,6 +113,67 @@ export async function createTransaction(params: CreateTransactionParams): Promis
   return redirectUrl;
 }
 
+interface RefundTransactionParams {
+  amount: number;
+  currency: string;
+  reference: string; // our refund reference
+  originalBasketId?: string; // the original checkout basket id, if known
+  description: string;
+}
+
+// Refunds a previously-captured transaction. Uses PROCCODE "2" (refund/reversal)
+// per the Rapid Gateway refund pattern. Returns the gateway transaction id.
+export async function refundTransaction(params: RefundTransactionParams): Promise<string> {
+  const currency = params.currency.toUpperCase();
+  if (currency !== "PKR") {
+    throw { statusCode: 409, code: "UNSUPPORTED_PAYMENT_CURRENCY", message: "Rapid Gateway refunds are configured for PKR only." };
+  }
+
+  const token = await getAccessToken();
+
+  const body = new URLSearchParams({
+    MERCHANT_ID,
+    MERCHANT_NAME,
+    TXNAMT: params.amount.toString(),
+    CURRENCY_CODE: currency,
+    CUSTOMER_MOBILE_NO: "",
+    CUSTOMER_EMAIL_ADDRESS: "",
+    BASKET_ID: params.reference,
+    TXNDESC: params.description,
+    ORDER_DATE: new Date().toISOString().slice(0, 10),
+    SUCCESS_URL: "",
+    FAILURE_URL: "",
+    CHECKOUT_URL: "",
+    VERSION: "MY_VER_1.0",
+    PROCCODE: "2",
+  });
+
+  const response = await axios.post(`${BASE_URL}${TRANSACTION_PATH}`, body.toString(), {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    maxRedirects: 0,
+    validateStatus: (status) => status >= 200 && status < 400,
+  });
+
+  const redirectUrl = response.headers.location;
+  if (!redirectUrl) {
+    throw { statusCode: 502, message: "Payment gateway did not return a refund response." };
+  }
+
+  // Extract the transaction id / reference from the redirect Location if present.
+  try {
+    const url = new URL(redirectUrl);
+    const txnId = url.searchParams.get("txnId") || url.searchParams.get("reference") || url.pathname.split("/").pop();
+    if (txnId) return txnId;
+  } catch {
+    // ignore parse errors; fall through to return the raw redirect
+  }
+
+  return redirectUrl;
+}
+
 // Verifies a webhook's signature exactly per the payment gateway's documented
 // recipe: HMAC_SHA256(secret, timestamp + "." + raw_request_body), hex,
 // uppercase, compared in constant time, with a 5-minute freshness window

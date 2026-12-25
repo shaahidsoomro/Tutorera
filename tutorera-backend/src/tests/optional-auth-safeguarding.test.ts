@@ -16,6 +16,7 @@ async function account(role: "student" | "parent" | "pending", isMinor = false, 
   const user = await User.create({
     name: "Visibility Probe", email: `optional-guardian-${Date.now()}-${++sequence}@example.test`,
     password: "password123", role, isMinor, parentConsentVerified: approved,
+    ...(role === "student" ? { dateOfBirth: new Date(isMinor ? "2012-01-01" : "1995-01-01") } : {}),
   });
   const token = jwt.sign({ id: user._id.toString(), role }, process.env.JWT_SECRET as string, { expiresIn: "1h" });
   return { user, token };

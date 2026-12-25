@@ -2,6 +2,7 @@
 import { UI_COLORS, STATUS_COLORS, TEXT_COLORS } from "@/lib/brand";
 import { useEffect, useState } from "react";
 import api from "@/lib/axios";
+import { useAuth } from "@/context/AuthContext";
 
 const C = UI_COLORS;
 
@@ -56,6 +57,11 @@ export default function ApprovalsPage() {
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const { user } = useAuth();
+  const canReview =
+    user?.adminRole === "super_admin" ||
+    user?.adminPermissions?.includes("*") ||
+    user?.adminPermissions?.includes("roles.manage");
 
   async function load() {
     setLoading(true);
@@ -100,6 +106,22 @@ export default function ApprovalsPage() {
           Sensitive actions that require a second admin to approve before execution.
         </p>
       </div>
+
+      {!canReview && (
+        <div
+          style={{
+            background: STATUS_COLORS.warning.bg,
+            border: `1px solid ${STATUS_COLORS.warning.border}`,
+            color: STATUS_COLORS.warning.color,
+            borderRadius: 8,
+            padding: "10px 14px",
+            marginBottom: 16,
+            fontSize: 13,
+          }}
+        >
+          View-only: you can inspect and submit approval requests, but approving or rejecting requires the roles.manage permission.
+        </div>
+      )}
 
       {error && (
         <div
@@ -226,7 +248,7 @@ export default function ApprovalsPage() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <button
                     onClick={() => decide(r._id, "approved")}
-                    disabled={reviewing === r._id}
+                    disabled={reviewing === r._id || !canReview}
                     style={{
                       background: STATUS_COLORS.success.bg,
                       color: STATUS_COLORS.success.color,
@@ -235,14 +257,14 @@ export default function ApprovalsPage() {
                       padding: "8px 18px",
                       fontSize: 13,
                       fontWeight: 700,
-                      cursor: reviewing === r._id ? "default" : "pointer",
+                      cursor: reviewing === r._id || !canReview ? "default" : "pointer",
                     }}
                   >
                     ✓ Approve
                   </button>
                   <button
                     onClick={() => decide(r._id, "rejected")}
-                    disabled={reviewing === r._id}
+                    disabled={reviewing === r._id || !canReview}
                     style={{
                       background: STATUS_COLORS.danger.bg,
                       color: STATUS_COLORS.danger.color,
@@ -251,7 +273,7 @@ export default function ApprovalsPage() {
                       padding: "8px 18px",
                       fontSize: 13,
                       fontWeight: 700,
-                      cursor: reviewing === r._id ? "default" : "pointer",
+                      cursor: reviewing === r._id || !canReview ? "default" : "pointer",
                     }}
                   >
                     ✗ Reject

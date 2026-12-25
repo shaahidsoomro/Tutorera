@@ -44,7 +44,7 @@ describe("Marketplace Lifecycle End-to-End Suite (Phase 4 / Audit �30)", () =>
       name: "Ayesha Student",
       email: "ayesha@e2e-marketplace.test",
       password: "password123",
-      role: "student",
+      role: "student", dateOfBirth: new Date("1995-01-01"),
       isActive: true,
       countryCode: "PK",
     });
@@ -163,8 +163,10 @@ describe("Marketplace Lifecycle End-to-End Suite (Phase 4 / Audit �30)", () =>
     expect(createdReview?.rating).toBe(5);
 
     const refreshedProfile = await TutorProfile.findById(tutorProfile._id);
-    expect(refreshedProfile?.totalReviews).toBe(1);
-    expect(refreshedProfile?.averageRating).toBe(5);
+    // Pending admin approval: not yet part of the public aggregate.
+    expect(createdReview?.moderationStatus).toBe("pending");
+    expect(refreshedProfile?.totalReviews).toBe(0);
+    expect(refreshedProfile?.averageRating).toBe(0);
 
     // 8. Negative check: duplicate review on same booking is rejected
     const duplicateReviewRes = await request(app)
@@ -185,7 +187,7 @@ describe("Marketplace Lifecycle End-to-End Suite (Phase 4 / Audit �30)", () =>
       name: "Hamza Student",
       email: "hamza@e2e-marketplace.test",
       password: "password123",
-      role: "student",
+      role: "student", dateOfBirth: new Date("1995-01-01"),
       isActive: true,
       city: "Lahore",
       countryCode: "PK",

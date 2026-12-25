@@ -17,6 +17,7 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   experimental: {
     cpus: 2,
+    agentUpgrade: "security",
   },
   turbopack: {},
   images: {

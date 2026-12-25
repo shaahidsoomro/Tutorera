@@ -2,6 +2,7 @@ import TutorProfile from "../models/TutorProfile.model";
 import Request from "../models/Request.model";
 import Bid from "../models/Bid.model";
 import Booking from "../models/Booking.model";
+import { sumMoney } from "../utils/money";
 
 interface LiquidityInput {
   countryCode?: string;
@@ -124,7 +125,7 @@ export async function computeLiquidityScore(input: LiquidityInput): Promise<Liqu
 
   if (recentBookings.length > 0) {
     const prices = (recentBookings as any[]).map((b) => b.finalAgreedRate || b.tutorPayout || 0).filter(Boolean);
-    avgSessionPrice = prices.length > 0 ? prices.reduce((s, p) => s + p, 0) / prices.length : 0;
+    avgSessionPrice = prices.length > 0 ? sumMoney(prices) / prices.length : 0;
   }
 
   const demandScore = clamp(Math.min(openRequests * 8, 100) + Math.min(recentRequests * 3, 50), 0, 100);

@@ -6,6 +6,11 @@ import TutorPayout from "../models/TutorPayout.model";
 import RefundRequest from "../models/RefundRequest.model";
 import GuaranteeClaim from "../models/GuaranteeClaim.model";
 import logger from "../config/logger";
+import { roundMoney } from "../utils/money";
+import { logAudit } from "../utils/logAudit";
+import { NotificationService } from "./notification.service";
+import { renderTransactionalEmail } from "../utils/emailBrand";
+import { RecoveryError, activatePendingRecoveries, applyRecoveryOffsets, cancelPendingRecoveries, reverseRecoveryOffsets } from "./tutorRecovery.service";
 
 // ── Currency-qualified minimum thresholds ─────────────────────────────────────
 // Amounts are in the currency's smallest useful unit (not cents; these are
@@ -138,7 +143,7 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
       const existing = groups.get(key);
       if (existing) {
         existing.bookingIds.push(booking._id);
-        existing.total += booking.tutorPayout;
+        existing.total = roundMoney(existing.total + booking.tutorPayout);
       } else {
         groups.set(key, {
           tutorId: booking.tutor,
@@ -151,6 +156,8 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
 
     for (const group of groups.values()) {
       const minimum = minimumForCurrency(group.currency);
+      // Owner decision: the minimum is checked on the GROSS booking payouts, BEFORE recovery offsets.
+      // A tutor who clears the minimum is batched even if offsets then bring the net to zero.
       if (group.total < minimum) {
         result.skippedBelowThreshold++;
         logger.debug(
@@ -161,8 +168,10 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
       }
 
       const session = await mongoose.startSession();
+      let autoCompleted: { transferRef: string; offset: number; currency: string } | null = null;
       try {
         await session.withTransaction(async () => {
+          autoCompleted = null; // the callback can be retried by withTransaction
           // Re-check inside the transaction that none of these bookings have
           // already been claimed by a concurrent payout scan. If any booking
           // has moved out of "pending", abort this group — another scan won.
@@ -177,30 +186,45 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
 
           const transferRef = generateTransferRef();
           const now = new Date();
+          const payoutId = new mongoose.Types.ObjectId();
+
+          // Owner policy: refunds paid out after the tutor was paid are recovered from the tutor's next
+          // payout. Net the tutor's open receivables (same currency, oldest first) in this same
+          // transaction; the batch total can reach zero but never goes negative.
+          const recovery = await applyRecoveryOffsets({
+            tutorId: group.tutorId, currency: group.currency, grossAmount: group.total, payoutId, transferRef, session,
+          });
+          const netTotal = recovery.total > 0 ? roundMoney(group.total - recovery.total) : group.total;
+          // Owner decision: a batch whose net payout is exactly 0 involves no money transfer, so it skips the
+          // two-reviewer initiate/complete flow and is completed by the system in this same transaction.
+          const zeroNet = recovery.total > 0 && netTotal === 0;
 
           // Create ledger record first so we have its ID for the payout row
           const [ledger] = await PaymentLedger.create([{
             tutor: group.tutorId,
             provider: "manual",
             providerTransactionId: transferRef,
-            eventType: "payout.requested",
-            status: "processing",
+            eventType: zeroNet ? "payout.completed" : "payout.requested",
+            status: zeroNet ? "succeeded" : "processing",
             grossAmount: group.total,
             currency: group.currency,
-            tutorPayable: group.total,
+            tutorPayable: netTotal,
             platformNet: 0,
-            settlementStatus: "expected",
-            metadata: { bookingCount: group.bookingIds.length },
+            settlementStatus: zeroNet ? "settled" : "expected",
+            metadata: { bookingCount: group.bookingIds.length, ...(recovery.total > 0 ? { recoveryOffsetTotal: recovery.total } : {}), ...(zeroNet ? { autoCompleted: "fully_offset_by_recoveries" } : {}) },
           }], { session });
 
           const [payout] = await TutorPayout.create([{
+            _id: payoutId,
             transferRef,
             tutor: group.tutorId,
             bookings: group.bookingIds,
             currency: group.currency,
-            totalAmount: group.total,
-            state: "requested",
+            totalAmount: netTotal,
+            ...(recovery.total > 0 ? { grossAmount: group.total, recoveryOffsetTotal: recovery.total, recoveryOffsets: recovery.offsets } : {}),
+            state: zeroNet ? "completed" : "requested",
             requestedAt: now,
+            ...(zeroNet ? { completedAt: now, autoCompleted: true, adminNote: "Auto-completed by the system: the full payout was applied to outstanding tutor recoveries; no transfer required." } : {}),
             ledgerEntry: ledger._id,
           }], { session });
 
@@ -209,12 +233,22 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
           const updated = await Booking.updateMany(
             { _id: { $in: group.bookingIds }, payoutStatus: "pending" },
             {
-              $set: {
-                payoutStatus: "processing",
-                payoutProcessingAt: now,
-                payoutNote: `Payout requested: ${transferRef}`,
-                payoutRequestedAt: now,
-              },
+              $set: zeroNet
+                ? {
+                  payoutStatus: "paid",
+                  payoutProcessingAt: now,
+                  payoutPaidAt: now,
+                  payoutSettlementReference: transferRef,
+                  payoutSettlementMethod: "recovery_offset",
+                  payoutNote: `Payout fully applied to outstanding tutor recoveries: ${transferRef}`,
+                  payoutRequestedAt: now,
+                }
+                : {
+                  payoutStatus: "processing",
+                  payoutProcessingAt: now,
+                  payoutNote: `Payout requested: ${transferRef}`,
+                  payoutRequestedAt: now,
+                },
             },
             { session }
           );
@@ -223,14 +257,26 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
             throw new PayoutError(409, "BOOKINGS_STATE_CHANGED", "Some bookings changed state during the payout transaction");
           }
 
+          if (zeroNet) {
+            await logAudit({
+              action: "payout_auto_completed_by_recovery",
+              entity: "TutorPayout",
+              targetId: transferRef,
+              metadata: { tutor: String(group.tutorId), currency: group.currency, grossAmount: group.total, recoveryOffsetTotal: recovery.total, recoveries: recovery.offsets.map((o) => String(o.recovery)), bookings: group.bookingIds.length },
+            }, session);
+            autoCompleted = { transferRef, offset: recovery.total, currency: group.currency };
+          }
+
           logger.info(
-            { transferRef, tutorId: group.tutorId, currency: group.currency, amount: group.total, bookings: group.bookingIds.length, payoutId: payout._id },
+            { transferRef, tutorId: group.tutorId, currency: group.currency, amount: netTotal, recoveryOffset: recovery.total, bookings: group.bookingIds.length, payoutId: payout._id },
             "Payout requested — manual transfer required"
           );
         });
         result.requested++;
+        if (autoCompleted) await notifyPayoutFullyOffset(group.tutorId, autoCompleted);
       } catch (err) {
-        if (err instanceof PayoutError && (err.code === "BOOKINGS_ALREADY_CLAIMED" || err.code === "BOOKINGS_STATE_CHANGED")) {
+        if ((err instanceof PayoutError && (err.code === "BOOKINGS_ALREADY_CLAIMED" || err.code === "BOOKINGS_STATE_CHANGED"))
+          || (err instanceof RecoveryError && err.code === "RECOVERY_STATE_CHANGED")) {
           result.skippedAlreadyPending++;
           logger.debug({ tutorId: group.tutorId, currency: group.currency }, "Payout group skipped — bookings claimed by concurrent scan");
         } else {
@@ -249,6 +295,29 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
   }
 
   return result;
+}
+
+/** Best-effort, after commit: only the scan that actually created the batch reaches this. */
+async function notifyPayoutFullyOffset(tutorId: mongoose.Types.ObjectId, info: { transferRef: string; offset: number; currency: string }): Promise<void> {
+  try {
+    const message = `Your payout ${info.transferRef} of ${info.currency} ${info.offset} was fully applied to an amount you owe from an earlier refund, so no transfer is due. You can see the details under "Amounts owed".`;
+    await NotificationService.publishEvent(String(tutorId), "payout.applied_to_balance", {
+      title: "Payout applied to an outstanding amount",
+      message,
+      type: "payout",
+      subject: "TUTORERA® — Payout applied to an outstanding amount",
+      html: renderTransactionalEmail({
+        subject: "TUTORERA® — Payout applied to an outstanding amount", emailCategory: "Payout", emailHeading: "Payout applied to an outstanding amount",
+        emailSubheading: info.transferRef, openingMessage: message,
+        mainMessage: "A refund was paid to a student after your earlier payout, so the amount is recovered from your next payout(s). No action is needed.",
+        includeSecurityNotice: true,
+      }),
+      relatedEntityType: "TutorPayout",
+      relatedEntityId: info.transferRef,
+    });
+  } catch (err) {
+    logger.error({ err, transferRef: info.transferRef }, "Failed to notify tutor of fully offset payout");
+  }
 }
 
 export interface PayoutInitiationInput {
@@ -345,6 +414,8 @@ export async function markPayoutComplete(input: PayoutCompletionInput): Promise<
         },
         { session }
       );
+      // The batch is now final: receivables raised while it was processing become recoverable (idempotent).
+      await activatePendingRecoveries(payout.bookings, session);
       // Every booking must still be waiting on this batch. If one was changed meanwhile, abort the
       // whole transaction rather than pay a booking that may already have been settled.
       if (settled.modifiedCount !== payout.bookings.length) {
@@ -399,6 +470,13 @@ export async function markPayoutFailed(input: PayoutFailureInput): Promise<void>
       payout.adminNote = input.adminNote.trim();
       await payout.save({ session });
 
+      // Hand any recovery offsets netted into this batch back to their receivables (idempotent).
+      await reverseRecoveryOffsets(payout, session, input.adminId);
+
+      // The tutor was NOT paid, so a refund receivable raised while this batch was processing would double-charge
+      // them: cancel it (audited) and put the normal payout hold back on those bookings.
+      const refundedWhileProcessing = await cancelPendingRecoveries(payout.bookings, session, `Payout batch ${input.transferRef} failed; the tutor was not paid, nothing to recover`, input.adminId);
+
       // Return only bookings that are still processing to pending. Paid bookings
       // must stay paid; held bookings must stay held. Never overwrite a terminal
       // state.
@@ -407,6 +485,14 @@ export async function markPayoutFailed(input: PayoutFailureInput): Promise<void>
         { $set: { payoutStatus: "pending", payoutNote: `Payout failed (${input.transferRef}): ${input.adminNote}` } },
         { session }
       );
+
+      if (refundedWhileProcessing.length) {
+        await Booking.updateMany(
+          { _id: { $in: refundedWhileProcessing }, payoutStatus: "pending" },
+          { $set: { payoutStatus: "held", payoutNote: `Payout failed (${input.transferRef}) after a student refund; payout held` } },
+          { session }
+        );
+      }
 
       await PaymentLedger.findByIdAndUpdate(
         payout.ledgerEntry,

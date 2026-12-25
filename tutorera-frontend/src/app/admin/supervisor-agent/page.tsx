@@ -17,7 +17,7 @@ import {
   Users,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -53,6 +53,10 @@ interface ExecutionResult {
   executionDurationMs: number;
   generatedAt: string;
   warnings: string[];
+  answer?: string | null;
+  anomalies?: { alertId: string; severity: string; category: string; message: string; timestamp: string; toolName?: string }[];
+  citations?: { type: string; id: string; title: string }[];
+  confidence?: "high" | "medium" | "low";
 }
 
 interface HistoryEntry {
@@ -113,7 +117,7 @@ export default function SupervisorAgentPage() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ExecutionResult | null>(null);
-  const [agents] = useState<AgentDefinition[]>([
+  const [agents, setAgents] = useState<AgentDefinition[]>([
     {
       id: "tutor-operations",
       name: "Tutor Operations Agent",
@@ -165,6 +169,23 @@ export default function SupervisorAgentPage() {
       status: "active",
     },
   ]);
+  useEffect(() => {
+    let active = true;
+    api.get("/admin/agents").then(({ data }) => {
+      if (active && Array.isArray(data.agents)) setAgents(data.agents);
+    }).catch(() => { /* execution errors remain visible when the user runs a query */ });
+    api.get("/admin/agents/supervisor/history?limit=20").then(({ data }) => {
+      if (active && Array.isArray(data.history)) setHistory(data.history.map((entry: HistoryEntry & { intent?: string; durationMs?: number; createdAt?: string; selectedAgents?: string[] }) => ({
+        query: entry.query || entry.intent || "Supervisor execution",
+        correlationId: entry.correlationId,
+        durationMs: entry.durationMs ?? 0,
+        agentCount: entry.agentCount ?? entry.selectedAgents?.length ?? 0,
+        status: entry.status,
+        at: entry.at || entry.createdAt || new Date().toISOString(),
+      })));
+    }).catch(() => { /* history is an enhancement; execution remains available */ });
+    return () => { active = false; };
+  }, []);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [expandedAgent, setExpandedAgent] = useState<string | null>(null);
 
@@ -375,6 +396,43 @@ export default function SupervisorAgentPage() {
                 >
                   {result.warnings.map((w, i) => (
                     <div key={i}>⚠️ {w}</div>
+                  ))}
+                </div>
+              )}
+
+              {result.answer && (
+                <div
+                  style={{
+                    background: "#eff6ff",
+                    border: "1px solid #bfdbfe",
+                    borderRadius: 8,
+                    padding: "0.75rem",
+                    marginBottom: "1rem",
+                    fontSize: 13,
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  <strong>Synthesized answer (governed):</strong>
+                  <div style={{ marginTop: 4 }}>{result.answer}</div>
+                </div>
+              )}
+
+              {result.anomalies && result.anomalies.length > 0 && (
+                <div
+                  style={{
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    borderRadius: 8,
+                    padding: "0.75rem",
+                    marginBottom: "1rem",
+                    fontSize: 13,
+                  }}
+                >
+                  <strong>Anomaly alerts:</strong>
+                  {result.anomalies.map((a) => (
+                    <div key={a.alertId} style={{ marginTop: 4 }}>
+                      [{a.severity.toUpperCase()}] {a.category}: {a.message}
+                    </div>
                   ))}
                 </div>
               )}

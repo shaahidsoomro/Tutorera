@@ -90,8 +90,9 @@ describe("FIX-1: sessionInvalidBefore blocks tokens issued before ban/suspend", 
 
     // Set sessionInvalidBefore to exactly when the token was issued + 0 ms
     // (iat is in seconds; token iat * 1000 < sessionInvalidBefore must be true)
-    const decoded = jwt.verify(token, SECRET) as { iat: number };
-    const exactTime = new Date(decoded.iat * 1000 + 500); // half-second after iat
+    const decoded = jwt.verify(token, SECRET) as { iat: number; iatMs?: number };
+    // 1 ms after the token's millisecond issue time (falls back to iat for legacy tokens)
+    const exactTime = new Date((decoded.iatMs ?? decoded.iat * 1000) + 1);
 
     await User.findOneAndUpdate({ email }, { sessionInvalidBefore: exactTime });
 

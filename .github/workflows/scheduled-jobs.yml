@@ -1,0 +1,46 @@
+name: Scheduled Jobs
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  run-due-jobs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger due scheduled jobs
+        env:
+          API_URL: ${{ secrets.PUBLIC_API_URL }}
+          JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
+        run: |
+          set -euo pipefail
+          minute=$(date -u +%M)
+          hour=$(date -u +%H)
+          trigger() {
+            curl -sS -X POST "$API_URL/internal/jobs/$1" \
+              -H "X-Tutorera-Job-Token: $JOB_TOKEN" \
+              -H "Content-Type: application/json" \
+              -d "{\"reason\":\"github-actions scheduled\"}" || true
+          }
+          # every 5 minutes
+          trigger email-outbox-delivery
+          # every 15 minutes
+          if [ $((10#$minute % 15)) -eq 0 ]; then
+            trigger offer-expiry-processing
+            trigger request-lifecycle-processing
+          fi
+          # hourly
+          if [ "$minute" = "00" ]; then
+            for j in abandoned-journey-recovery pending-payout-processing exchange-rate-refresh suspension-expiry-lift stale-checkout-digest; do trigger "$j"; done
+          fi
+          # daily 03:00
+          if [ "$hour" = "03" ] && [ "$minute" = "00" ]; then
+            trigger minor-status-refresh
+            trigger tutor-reverification-reminders
+          fi
+          # daily 04:00
+          if [ "$hour" = "04" ] && [ "$minute" = "00" ]; then
+            trigger agreement-reminder-delivery
+            trigger missing-document-reminder-delivery
+          fi

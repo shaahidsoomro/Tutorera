@@ -28,6 +28,7 @@ async function makeUser(role: "student" | "tutor", suffix: string) {
     name: `${role === "student" ? "Student" : "Tutor"} ${suffix}`,
     email: `${role}-${suffix}@review-idor.test`,
     password: "password123",
+    ...(role === "student" ? { dateOfBirth: new Date("1995-01-01") } : {}),
     role,
     isActive: true,
   });
@@ -182,7 +183,8 @@ describe("review IDOR boundaries — createReview", () => {
 
     expect(await Review.countDocuments({ tutor: tutor.user._id })).toBe(1);
     const profile = await TutorProfile.findOne({ user: tutor.user._id });
-    expect(profile?.averageRating).toBe(4);
-    expect(profile?.totalReviews).toBe(1);
+    // New feedback is pending admin review, so it does not feed the public rating yet.
+    expect(profile?.averageRating).toBe(0);
+    expect(profile?.totalReviews).toBe(0);
   });
 });

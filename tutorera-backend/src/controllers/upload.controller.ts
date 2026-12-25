@@ -15,6 +15,7 @@ import { logAudit } from "../utils/logAudit";
 import { sendNotification } from "../utils/socket";
 import { setAccountStatus } from "../services/accountLifecycle.service";
 import { syncReviewQueueForProfile } from "../services/verification.service";
+import { isReverificationInProgress, safeMarkReverificationSubmitted } from "../services/tutorReverification.service";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const DOCUMENT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
@@ -263,14 +264,19 @@ export const uploadVerificationDocs = async (
     return;
   }
 
-  updateData.verificationStatus = "pending";
-  // A replacement document immediately pauses visibility. A previously verified
-  // tutor must not remain searchable while the replacement is awaiting review.
-  updateData.isVerified = false;
-  updateData.marketplaceEligible = false;
-  updateData.homeTuitionEligible = false;
-  if (existingProfile.marketplaceEligible) updateData.marketplaceEligibleAt = null;
-  if (existingProfile.homeTuitionEligible) updateData.homeTuitionEligibleAt = null;
+  // Re-verification (audit T1): a live tutor who was asked to supply documents
+  // stays visible while they are reviewed; only an admin rejection removes them.
+  const keepLive = isReverificationInProgress(existingProfile);
+  if (!keepLive) {
+    updateData.verificationStatus = "pending";
+    // A replacement document immediately pauses visibility. A previously verified
+    // tutor must not remain searchable while the replacement is awaiting review.
+    updateData.isVerified = false;
+    updateData.marketplaceEligible = false;
+    updateData.homeTuitionEligible = false;
+    if (existingProfile.marketplaceEligible) updateData.marketplaceEligibleAt = null;
+    if (existingProfile.homeTuitionEligible) updateData.homeTuitionEligibleAt = null;
+  }
   updateData.lastStatusChangeAt = new Date();
 
   const updated = await TutorProfile.findOneAndUpdate(
@@ -289,6 +295,8 @@ export const uploadVerificationDocs = async (
   ));
 
   await flagPendingQualificationBookings(updated);
+  // Re-verification campaign (audit T1): required/overdue -> submitted once the requested evidence is on file.
+  await safeMarkReverificationSubmitted(updated._id);
 
   if (resubmittedDocs.length > 0) {
     const tutorUser = await User.findById(req.user?._id).select("name email applicationId");
@@ -323,14 +331,14 @@ export const uploadVerificationDocs = async (
           message: `${docType} ${priorStatusFor[docType] === "rejected" ? "resubmitted" : "submitted"} for review`,
           statusBefore: priorStatusFor[docType], statusAfter: "pending",
         })));
-        if (existingProfile.marketplaceEligible) {
+        if (!keepLive && existingProfile.marketplaceEligible) {
           await recordStatusEvent({
             tutorId: tutorUser._id.toString(), tutorProfileId: updated._id.toString(),
             actor: { name: "System", role: "system" }, event: "MARKETPLACE_DEACTIVATED",
             message: "Marketplace visibility paused while replacement documents are reviewed",
           });
         }
-        if (existingProfile.homeTuitionEligible) {
+        if (!keepLive && existingProfile.homeTuitionEligible) {
           await recordStatusEvent({
             tutorId: tutorUser._id.toString(), tutorProfileId: updated._id.toString(),
             actor: { name: "System", role: "system" }, event: "HOME_TUITION_DEACTIVATED",

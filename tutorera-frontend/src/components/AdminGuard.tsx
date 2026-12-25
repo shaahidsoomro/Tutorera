@@ -4,6 +4,7 @@ import { usePathname,useRouter } from "next/navigation";
 import { useEffect } from "react";
 
 const PATH_PERMISSIONS: Record<string, string> = {
+  "/admin": "system.monitor",
   "/admin/payments": "payment.read",
   "/admin/payouts": "payout.read",
   "/admin/refunds": "claims.read",
@@ -17,6 +18,29 @@ const PATH_PERMISSIONS: Record<string, string> = {
   "/admin/users": "users.read",
   "/admin/markets": "market.read",
   "/admin/control-tower": "system.monitor",
+  "/admin/marketplace": "request.read",
+  "/admin/approvals": "system.monitor",
+  "/admin/parents": "student.read",
+  "/admin/at-risk-requests": "request.extend",
+  "/admin/onboarding": "users.read",
+  "/admin/payout-batches": "payout.read",
+  "/admin/payment-providers": "finance.fee_configure",
+  "/admin/reports": "analytics.read",
+  "/admin/disputes": "claims.read",
+  "/admin/billing-disputes": "claims.read",
+  "/admin/agreements": "safety.read",
+  "/admin/promotions": "growth.manage",
+  "/admin/feature-flags": "market.configure",
+  "/admin/geography": "market.read",
+  "/admin/global-analytics": "analytics.read",
+  "/admin/tax-config": "finance.fee_configure",
+  "/admin/exchange-rates": "market.read",
+  "/admin/email-templates": "broadcast.send",
+  "/admin/email-logs": "growth.read",
+  "/admin/blogs": "growth.read",
+  "/admin/data-integrity": "audit.read",
+  "/admin/supervisor-agent": "agent.manage",
+  "/admin/age-reviews": "safety.read",
 };
 
 const ROUTE_PREFIX_PERMISSIONS: Record<string, string> = {
@@ -29,12 +53,19 @@ const ROUTE_PREFIX_PERMISSIONS: Record<string, string> = {
   "/admin/tutors": "tutor.read",
   "/admin/applications": "tutor.read",
   "/admin/verifications": "tutor.verify",
+  "/admin/tutor-reverification": "tutor.read",
   "/admin/matching": "matching.read",
   "/admin/analytics": "analytics.read",
   "/admin/contacts": "student.read",
   "/admin/broadcasts": "broadcast.send",
   "/admin/student-ratings": "student.read",
+  "/admin/tutor-ratings": "tutor.read",
+  "/admin/billing-disputes": "claims.read",
+  "/admin/tutor-recoveries": "payout.read",
   "/admin/referrals": "growth.read",
+  "/admin/academic-framework": "market.configure",
+  "/admin/academic-framework/": "market.configure",
+  "/admin/notifications": "system.monitor",
 };
 
 function hasPermission(adminRole?: string, adminPermissions?: string[], required?: string): boolean {

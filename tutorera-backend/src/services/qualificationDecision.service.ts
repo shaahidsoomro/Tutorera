@@ -32,8 +32,10 @@ export async function commitQualificationDecision(input: {
       if (!row || qualificationReviewToken(row) !== input.expectedToken)
         throw new QualificationDecisionError("Qualification changed. Reload before reviewing.", 409);
       const previousStatus = row.verificationStatus || "pending";
+      const exemptionCleared = input.status === "rejected" && Boolean(profile.adminApprovalExempt);
       const result = reviewQualification(profile, input.index, input.status, input.actor.id, input.reason, input.degreeLevel);
       if (!result.success) throw new QualificationDecisionError(result.message!, 422);
+      if (input.status === "rejected") profile.adminApprovalExempt = false; // a rejection overrides a blanket exemption
       const invalidatedSubjects = input.status === "approved" ? [] : (profile.subjectEligibility || []).filter(entry =>
         entry.status === "approved" && entry.qualificationIndex === input.index);
       for (const entry of invalidatedSubjects) {
@@ -73,7 +75,7 @@ export async function commitQualificationDecision(input: {
         entity: "TutorProfile", targetId: profile._id.toString(), targetName: profile.fullName,
         metadata: { qualificationIndex: input.index, fingerprint: qualificationFingerprint(row), previousStatus,
           status: input.status, reason: input.reason.trim(), verifiedDegreeLevel: row.verifiedDegreeLevel,
-          overallStatus: profile.degreeVerificationStatus, flaggedBookings } }], { session });
+          overallStatus: profile.degreeVerificationStatus, flaggedBookings, adminApprovalExemptCleared: exemptionCleared } }], { session });
       await TutorApplicationStatusHistory.create([{ tutor: profile.user, tutorProfile: profile._id,
         actor: input.actor.name, actorId: input.actor.id, actorRole: "admin", isPublic: false,
         event: input.status === "approved" ? "EDUCATIONAL_DOCUMENTS_VERIFIED" : input.status === "rejected" ? "EDUCATIONAL_DOCUMENTS_REJECTED" : "EDUCATIONAL_DOCUMENTS_PENDING",

@@ -7,7 +7,7 @@ on:
       - "tutorera-backend/**"
       - ".github/workflows/backend-ci.yml"
   push:
-    branches: [main, chore/unified-tutorera-backend]
+    branches: [main]
     paths:
       - "tutorera-backend/**"
       - ".github/workflows/backend-ci.yml"
@@ -58,11 +58,16 @@ jobs:
       - name: TypeScript build
         run: npm run build
 
+      # The suite (~150 files) no longer fits in one in-band Node heap (OOM, exit 134).
+      # test:ci runs files in 2 workers that are recycled above 1GB.
       - name: Unit and integration tests
-        run: npm test
+        run: npm run test:ci
 
       - name: Marketplace tests
         run: npm run test:marketplace
+
+      - name: Governed evaluation suite (CI gate)
+        run: npm run test:evaluation
 
       # Do not let an audit failure conceal independent compile/test failures.
       # The final gate still fails the job whenever the security audit fails.

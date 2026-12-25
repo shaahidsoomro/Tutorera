@@ -1,8 +1,10 @@
 import { Response } from "express";
+import mongoose from "mongoose";
 import { AuthRequest } from "../types";
 import PromoCode from "../models/PromoCode.model";
 import PromoCodeRedemption from "../models/PromoCodeRedemption.model";
 import Booking from "../models/Booking.model";
+import { sumMoney } from "../utils/money";
 
 function computeDiscount(promo: { discountType: "percentage" | "fixed"; discountValue: number; maxDiscountAmount?: number }, amount: number): number {
   let discount = promo.discountType === "percentage" ? (amount * promo.discountValue) / 100 : promo.discountValue;
@@ -147,7 +149,7 @@ export const listAllRedemptions = async (_req: AuthRequest, res: Response): Prom
     .populate("booking", "amount schedule createdAt")
     .sort("-createdAt");
 
-  const totalDiscountIssued = redemptions.reduce((sum, r) => sum + r.discountAmount, 0);
+  const totalDiscountIssued = sumMoney(redemptions.map(r => r.discountAmount));
   res.status(200).json({ success: true, total: redemptions.length, totalDiscountIssued, redemptions });
 };
 
@@ -220,27 +222,32 @@ export const redeemPromoCode = async (req: AuthRequest, res: Response): Promise<
   const userId = req.user?._id;
   const userRole = req.user?.role;
 
-  if (!code || amount === undefined) {
-    res.status(400).json({ success: false, message: "Code and booking amount are required" });
+  if (!code || !bookingId) {
+    res.status(400).json({ success: false, message: "Code and bookingId are required" });
+    return;
+  }
+  if (!mongoose.isValidObjectId(bookingId)) {
+    res.status(400).json({ success: false, message: "Invalid bookingId" });
     return;
   }
 
-  let resolvedAmount = Number(amount);
-
-  // If a bookingId is supplied, the booking amount is authoritative — read
-  // server-side, never trust the client (M10). Verify the booking exists,
-  // belongs to the caller, and is in a redeemable state.
-  if (bookingId) {
-    const booking = await Booking.findOne({ _id: bookingId, student: userId });
-    if (!booking) {
-      res.status(404).json({ success: false, message: "Booking not found or does not belong to you." });
-      return;
-    }
-    if (booking.status !== "upcoming" && booking.status !== "ongoing") {
-      res.status(400).json({ success: false, message: "A promo code can only be applied to an upcoming or ongoing booking." });
-      return;
-    }
-    resolvedAmount = booking.studentTotal || booking.amount;
+  // The booking amount is authoritative — read server-side, never trust the
+  // client (M10). Verify the booking exists, belongs to the caller (as the
+  // student or the booking parent), and is in a redeemable state.
+  const booking = await Booking.findOne({ _id: bookingId, $or: [{ student: userId }, { parent: userId }] });
+  if (!booking) {
+    res.status(404).json({ success: false, message: "Booking not found or does not belong to you." });
+    return;
+  }
+  if (booking.status !== "upcoming" && booking.status !== "ongoing") {
+    res.status(400).json({ success: false, message: "A promo code can only be applied to an upcoming or ongoing booking." });
+    return;
+  }
+  const resolvedAmount = booking.studentTotal || booking.amount;
+  // A client-supplied amount is optional, but if present it must match.
+  if (amount !== undefined && amount !== null && Math.abs(Number(amount) - resolvedAmount) > 0.01) {
+    res.status(400).json({ success: false, message: "The supplied amount does not match the booking amount." });
+    return;
   }
 
   const promoCode = await PromoCode.findOne({ code: String(code).trim().toUpperCase() });
@@ -274,13 +281,11 @@ export const redeemPromoCode = async (req: AuthRequest, res: Response): Promise<
     res.status(400).json({ success: false, message: "You've already used this promo code the maximum number of times" });
     return;
   }
-  // Don't redeem twice for the same booking (only when a bookingId was given)
-  if (bookingId) {
-    const existingForBooking = await PromoCodeRedemption.findOne({ promoCode: promoCode._id, booking: bookingId });
-    if (existingForBooking) {
-      res.status(400).json({ success: false, message: "A promo code has already been applied to this booking." });
-      return;
-    }
+  // Don't redeem twice for the same booking
+  const existingForBooking = await PromoCodeRedemption.findOne({ promoCode: promoCode._id, booking: booking._id });
+  if (existingForBooking) {
+    res.status(400).json({ success: false, message: "A promo code has already been applied to this booking." });
+    return;
   }
 
   const discountAmount = computeDiscount(promoCode, resolvedAmount);
@@ -289,7 +294,7 @@ export const redeemPromoCode = async (req: AuthRequest, res: Response): Promise<
   const redemption = await PromoCodeRedemption.create({
     promoCode: promoCode._id,
     user: userId,
-    booking: bookingId,
+    booking: booking._id,
     originalAmount: resolvedAmount,
     discountAmount,
     finalAmount,

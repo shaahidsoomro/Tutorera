@@ -16,12 +16,15 @@ import Contact from "../models/Contact.model";
 import { sendNotification } from "../utils/socket";
 import { GST_PERCENT, PLATFORM_FEE_PERCENT } from "../config/constants";
 import { hasPermission } from "../config/rbac";
+import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
+import { sumMoney, roundMoney } from "../utils/money";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import Request from "../models/Request.model";
 import Review from "../models/Review.model";
 import { creditReferrerOnFirstBooking } from "../controllers/referral.controller";
 import { logAudit } from "../utils/logAudit";
+import { enforceAccountAction } from "./accountModeration.controller";
 import { isBookingInPayoutBatch } from "../services/payout.service";
 import AuditLog from "../models/AuditLog.model";
 import EmailLog from "../models/EmailLog.model";
@@ -44,6 +47,19 @@ import {
   homeTuitionDeactivatedEmail,
 } from "../utils/trackingEmails";
 import { generateTutorPayoutReport, resolvePayoutReportPeriod } from "../services/payoutReport.service";
+import {
+  gapReasonFor,
+  getEvidenceGaps,
+  hasComponentEvidence,
+  isValidOverrideReason,
+  OVERRIDE_REASON_MIN_LENGTH,
+  requiredEvidenceComponents,
+  type EvidenceComponent,
+} from "../services/tutorEvidence.service";
+import { safeMarkReverificationVerified } from "../services/tutorReverification.service";
+import { activatePendingRecoveries } from "../services/tutorRecovery.service";
+
+const BULK_VERIFY_MAX_TUTORS = 500;
 
 
 // @desc    Get dashboard stats
@@ -53,7 +69,7 @@ export const getDashboardStats = async (req: AuthRequest, res: Response): Promis
   const [
     totalUsers, totalTutors, totalStudents,
     pendingVerifications, approvedTutors,
-    totalBookings, totalContacts, disputedBookings,
+    totalBookings, totalContacts, disputedBookings, staleCheckoutHolds,
   ] = await Promise.all([
     User.countDocuments(),
     User.countDocuments({ role: "tutor" }),
@@ -63,6 +79,7 @@ export const getDashboardStats = async (req: AuthRequest, res: Response): Promis
     Booking.countDocuments(),
     Contact.countDocuments(),
     Booking.countDocuments({ paymentStatus: "disputed" }),
+    countStaleCheckoutHolds(),
   ]);
 
   res.status(200).json({
@@ -76,6 +93,7 @@ export const getDashboardStats = async (req: AuthRequest, res: Response): Promis
       totalBookings,
       totalContacts,
       disputedBookings,
+      staleCheckoutHolds,
     },
   });
 };
@@ -136,7 +154,7 @@ export const getTutorFullData = async (req: AuthRequest, res: Response): Promise
 // @route   PATCH /api/admin/verify/:id
 // @access  Private (admin)
 export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { status, reason } = req.body;
+  const { status, reason, overrideReason } = req.body;
 
   if (!["approved", "rejected"].includes(status)) {
     res.status(400).json({ success: false, message: "Status must be approved or rejected" });
@@ -168,6 +186,29 @@ export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void
   };
   const io = req.app.get("io");
   const now = new Date();
+
+  // Audit T1: never approve a component that has no stored document unless an
+  // admin explicitly overrides with a written reason, which is audit-logged.
+  let overriddenComponents: EvidenceComponent[] = [];
+  if (status === "approved") {
+    const wouldApprove = (["cnic", "degree", "police"] as const).filter((kind) => {
+      const current = (profile as any)[`${kind}VerificationStatus`];
+      return current !== "not_submitted" && current !== "not_required";
+    });
+    const missingEvidence = wouldApprove.filter((kind) => !hasComponentEvidence(profile, kind));
+    if (missingEvidence.length > 0) {
+      if (!isValidOverrideReason(overrideReason)) {
+        res.status(422).json({
+          success: false,
+          message: `Cannot approve: no document is on file for ${missingEvidence.join(", ")}. Pass an overrideReason (at least ${OVERRIDE_REASON_MIN_LENGTH} characters) to approve without one.`,
+          missing: missingEvidence.map(gapReasonFor),
+          requiresOverrideReason: true,
+        });
+        return;
+      }
+      overriddenComponents = missingEvidence;
+    }
+  }
 
   // Only approve a component when a document has actually been submitted.
   // "not_submitted" means no document exists — approving it would bypass
@@ -231,7 +272,11 @@ export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void
     entity: "TutorProfile",
     targetId: profile._id.toString(),
     targetName: tutorUser.name,
-    metadata: status === "rejected" ? { reason } : undefined,
+    metadata: status === "rejected"
+      ? { reason }
+      : overriddenComponents.length > 0
+        ? { overrideReason: String(overrideReason).trim(), componentsWithoutDocument: overriddenComponents }
+        : undefined,
   });
 
   await sendNotification(io, tutorUser._id.toString(), {
@@ -292,6 +337,8 @@ export const verifyTutor = async (req: AuthRequest, res: Response): Promise<void
     await sendNotification(io, tutorUser._id.toString(), { title: "Home tuition paused", message: "Your home tuition access was paused because a verification requirement is no longer met.", type: "verification", link: "/tutor/application-status" });
   }
 
+  if (status === "approved") await safeMarkReverificationVerified(profile._id);
+
    res.status(200).json({
     success: true,
     message: `Tutor ${status} successfully`,
@@ -315,11 +362,15 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
     return;
   }
 
-  // A rejection without a reason is an opaque gate bypass. Every rejection
-  // must carry a documented reason so the tutor can remediate and auditors
-  // can see why an application was turned down.
-  if (status === "rejected" && (!reason || reason.trim().length < 8)) {
-    res.status(400).json({ success: false, message: "A rejection reason of at least 8 characters is required." });
+  // Audit T1: every bulk action, approval or rejection, must carry a written
+  // reason so it can be audited and so one call cannot silently skip a gate.
+  if (typeof reason !== "string" || reason.trim().length < OVERRIDE_REASON_MIN_LENGTH) {
+    res.status(400).json({ success: false, message: `A reason of at least ${OVERRIDE_REASON_MIN_LENGTH} characters is required for bulk verification.` });
+    return;
+  }
+
+  if (tutorIds.length > BULK_VERIFY_MAX_TUTORS) {
+    res.status(400).json({ success: false, message: `Bulk verification is limited to ${BULK_VERIFY_MAX_TUTORS} tutors per request.` });
     return;
   }
 
@@ -331,7 +382,9 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
   const io = req.app.get("io");
   const now = new Date();
 
-  const results = { approved: 0, rejected: 0, failed: 0, errors: [] as string[] };
+  const results = { approved: 0, rejected: 0, failed: 0, skipped: 0, errors: [] as string[] };
+  // Tutors left untouched because the evidence for an approval does not exist.
+  const skipped: { tutorId: string; missing: string[] }[] = [];
 
   for (const tutorId of tutorIds) {
     try {
@@ -349,26 +402,40 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
         continue;
       }
 
-      // Only approve a component when a document has actually been submitted.
-      // "not_submitted" means no document exists — approving it would bypass
-      // the entire verification gate. "not_required" (police only) means the
-      // component is not applicable and should not be touched.
-      const component = (kind: "cnic" | "degree" | "demoVideo" | "police") => {
-        const statusField = `${kind}VerificationStatus`;
-        const currentStatus = (profile as any)[statusField];
-        if (status === "approved" && currentStatus === "not_submitted") {
-          // No document was ever submitted; do not approve an empty component.
-          return;
+      // Audit T1: an approval is only valid when the evidence for every
+      // component it approves is actually on file. A tutor that lacks any is
+      // skipped whole (nothing is written) and reported, rather than being
+      // approved on status alone. A component an admin already rejected is not
+      // silently flipped to approved by a bulk call either.
+      let approvable: EvidenceComponent[] = [];
+      if (status === "approved") {
+        approvable = requiredEvidenceComponents(profile);
+        const missing: string[] = getEvidenceGaps(profile, approvable);
+        for (const kind of approvable) {
+          if ((profile as any)[`${kind}VerificationStatus`] === "rejected") missing.push(`rejected_${kind}`);
         }
+        if (missing.length > 0) {
+          skipped.push({ tutorId: String(tutorId), missing });
+          results.skipped++;
+          continue;
+        }
+      }
+
+      const component = (kind: "cnic" | "degree" | "police") => {
+        const statusField = `${kind}VerificationStatus`;
         (profile as any)[statusField] = status;
         (profile as any)[`${kind}RejectionReason`] = status === "rejected" ? (reason || "") : "";
         (profile as any)[`${kind}ReviewedAt`] = now;
       };
-      component("cnic");
-      component("degree");
-      component("demoVideo");
-      if (profile.policeVerificationStatus !== "not_required" && profile.policeVerificationStatus !== "not_submitted") {
-        component("police");
+      if (status === "approved") {
+        for (const kind of approvable) component(kind as "cnic" | "degree" | "police");
+      } else {
+        // Rejection keeps its previous scope.
+        component("cnic");
+        component("degree");
+        if (profile.policeVerificationStatus !== "not_required" && profile.policeVerificationStatus !== "not_submitted") {
+          component("police");
+        }
       }
 
       profile.verificationStatus = status;
@@ -411,7 +478,7 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
         entity: "TutorProfile",
         targetId: profile._id.toString(),
         targetName: tutorUser.name,
-        metadata: status === "rejected" ? { reason } : undefined,
+        metadata: { reason: reason.trim(), bulk: true, componentsApproved: status === "approved" ? approvable : undefined },
       });
 
       await sendNotification(io, tutorUser._id.toString(), {
@@ -472,6 +539,7 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
 
       if (status === "approved") {
         results.approved++;
+        await safeMarkReverificationVerified(profile._id);
       } else {
         results.rejected++;
       }
@@ -482,10 +550,19 @@ export const bulkVerifyTutors = async (req: AuthRequest, res: Response): Promise
     }
   }
 
+  await logAudit({
+    action: "tutor_bulk_verify",
+    actor: actor.name,
+    actorId: actor.id,
+    entity: "TutorProfile",
+    metadata: { status, reason: reason.trim(), requested: tutorIds.length, approved: results.approved, rejected: results.rejected, skipped: results.skipped, failed: results.failed },
+  });
+
   res.status(200).json({
     success: true,
-    message: `Bulk verification complete: ${results.approved} approved, ${results.rejected} rejected, ${results.failed} failed`,
+    message: `Bulk verification complete: ${results.approved} approved, ${results.rejected} rejected, ${results.skipped} skipped (missing documents), ${results.failed} failed`,
     results,
+    skipped,
   });
 };
 
@@ -520,24 +597,27 @@ export const getAllUsers = async (req: AuthRequest, res: Response): Promise<void
 // @route   PATCH /api/admin/users/:id/status
 // @access  Private (admin)
 export const toggleUserStatus = async (req: AuthRequest, res: Response): Promise<void> => {
-  const user = await User.findById(req.params.id);
+  // Account moderation goes through the enforcement ledger (A7): deactivating
+  // is a suspension and activating is a reinstatement, with moderationStatus,
+  // an AccountEnforcement row, session revocation and the shared permission /
+  // self-target / admin-target / country-scope checks. Bans, deletions and
+  // safety-case-linked actions stay on POST /users/:id/enforcement.
+  const user = await User.findById(req.params.id).select("isActive");
   if (!user) {
     res.status(404).json({ success: false, message: "User not found" });
     return;
   }
-  user.isActive = !user.isActive;
-  await user.save();
-
-  await logAudit({
-    action: user.isActive ? "user_activated" : "user_deactivated",
-    actor: req.user?.name || "Admin",
-    actorId: req.user?._id?.toString(),
-    entity: "User",
-    targetId: user._id.toString(),
-    targetName: user.name,
-  });
-
-  res.status(200).json({ success: true, message: `User ${user.isActive ? "activated" : "deactivated"}` });
+  // Body: { reason (required, >=10 chars), suspendedUntil? , safetyCaseId? }.
+  // Deactivating without suspendedUntil is an indefinite suspension and needs
+  // an existing safetyCaseId; enforceAccountAction returns the 422 messages.
+  const suspend = user.isActive;
+  req.body = {
+    action: suspend ? "suspend" : "reinstate",
+    reason: typeof req.body?.reason === "string" ? req.body.reason.trim() : "",
+    suspendedUntil: req.body?.suspendedUntil,
+    safetyCaseId: req.body?.safetyCaseId,
+  };
+  await enforceAccountAction(req, res);
 };
 
 // @desc    Get all bookings
@@ -567,6 +647,159 @@ export const getAllBookings = async (req: AuthRequest, res: Response): Promise<v
     .lean();
 
   res.status(200).json({ success: true, total, page: pageNum, bookings });
+};
+
+// Confirmation must match a successful gateway settlement recorded for this
+// booking and must pass the parent-policy checks. It runs when a confirmation is
+// requested and again when a second finance user approves it, so the approval
+// cannot rely on a reference that was never recorded.
+const assertPaymentConfirmable = async (booking: any, evidenceReference: string, session?: mongoose.ClientSession): Promise<void> => {
+  const settled = await PaymentLedger.exists({
+    booking: booking._id,
+    eventType: "payment.succeeded",
+    status: "succeeded",
+    providerTransactionId: evidenceReference,
+  }).session(session ?? null);
+  if (!settled) {
+    throw new ParentBookingPolicyError("PAYMENT_EVIDENCE_NOT_IN_LEDGER", "No successful gateway settlement matches this transaction reference for this booking. Check the reference against the payment provider before confirming.");
+  }
+  const student = booking.student as any;
+  if (!student) throw new ParentBookingPolicyError("STUDENT_ACCOUNT_UNAVAILABLE", "The student account is unavailable. Finance must reconcile the booking before payment confirmation.");
+  if (booking.request && booking.bid) {
+    await assertParentBookingPolicy({ student: student._id || student, request: booking.request, bid: booking.bid,
+      amount: booking.studentTotal, currency: booking.currency || "PKR", session });
+  } else {
+    // Legacy bookings without these links cannot prove a minor's exact
+    // guardian approval or spending authorization; do not infer it.
+    const account = await User.findById(student._id || student).select("role isMinor").session(session ?? null);
+    if (!account || !["student", "parent"].includes(account.role)) throw new ParentBookingPolicyError("STUDENT_ACCOUNT_UNAVAILABLE", "The student account is unavailable. Finance must reconcile the booking before payment confirmation.");
+    if (account.role === "student" && account.isMinor) throw new ParentBookingPolicyError("PARENT_POLICY_RECONCILIATION_REQUIRED", "This legacy booking is missing the request or offer needed to verify guardian approval.");
+  }
+};
+
+const mapConfirmationError = (error: unknown, res: Response): boolean => {
+  if (error instanceof ParentBookingPolicyError) {
+    res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
+    return true;
+  }
+  if ((error as { code?: string }).code === "FINANCIAL_STATE_CHANGED") {
+    res.status(409).json({ success: false, code: "FINANCIAL_STATE_CHANGED", message: "The booking changed while you were reviewing it. Refresh and try again." });
+    return true;
+  }
+  return false;
+};
+
+// First step of a confirmation: records the request without changing the
+// payment status. A different finance user must approve it.
+const requestPaymentConfirmation = async (req: AuthRequest, res: Response, booking: any, evidenceReference: string, note: string): Promise<void> => {
+  if (booking.paymentConfirmationRequest) {
+    res.status(409).json({ success: false, code: "PAYMENT_CONFIRMATION_PENDING", message: "A payment confirmation for this booking is already awaiting a second finance reviewer." });
+    return;
+  }
+  const requestedAt = new Date();
+  const session = await mongoose.startSession();
+  let updated: any = null;
+  try {
+    await session.withTransaction(async () => {
+      await assertPaymentConfirmable(booking, evidenceReference, session);
+      updated = await Booking.findOneAndUpdate(
+        { _id: booking._id, paymentStatus: booking.paymentStatus, paymentConfirmationRequest: { $exists: false } },
+        { $set: { paymentConfirmationRequest: { requestedBy: req.user?._id, requestedAt, evidenceReference, note } } },
+        { returnDocument: "after", session },
+      );
+      if (!updated) throw Object.assign(new Error("Financial state changed"), { code: "FINANCIAL_STATE_CHANGED" });
+      await logAudit({
+        action: "payment_confirmation_requested", actor: req.user?.name || "Admin", actorId: req.user?._id?.toString(),
+        entity: "Booking", targetId: booking._id.toString(), metadata: { evidenceReference, reason: note },
+      }, session);
+    });
+  } catch (error) {
+    if (mapConfirmationError(error, res)) return;
+    throw error;
+  } finally { await session.endSession(); }
+  res.status(202).json({ success: true, code: "PAYMENT_CONFIRMATION_PENDING_REVIEW", message: "Sent to a second finance user for review. The payment is not confirmed until they approve it.", booking: updated });
+};
+
+// @desc    Approve or reject a pending payment confirmation
+// @route   POST /api/admin/bookings/:id/payment/confirmation/review
+// @access  Private (payment.manage); the reviewer must differ from the requester
+export const reviewPaymentConfirmation = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { decision, note } = req.body as { decision: "approve" | "reject"; note: string };
+  const booking: any = await Booking.findById(req.params.id)
+    .populate("student", "name")
+    .populate("tutor", "name");
+  if (!booking) {
+    res.status(404).json({ success: false, message: "Booking not found" });
+    return;
+  }
+  const request = booking.paymentConfirmationRequest;
+  if (!request) {
+    res.status(409).json({ success: false, code: "NO_PENDING_PAYMENT_CONFIRMATION", message: "There is no payment confirmation awaiting review for this booking." });
+    return;
+  }
+  if (String(request.requestedBy) === String(req.user?._id)) {
+    res.status(403).json({ success: false, code: "SAME_REVIEWER", message: "A different finance user must review this confirmation." });
+    return;
+  }
+  // Only the exact request under review can be cleared or approved.
+  const guard = { _id: booking._id, "paymentConfirmationRequest.requestedAt": request.requestedAt };
+  const reviewer = { actor: req.user?.name || "Admin", actorId: req.user?._id?.toString() };
+
+  if (decision === "reject") {
+    const cleared = await Booking.findOneAndUpdate(guard, { $unset: { paymentConfirmationRequest: 1 } }, { returnDocument: "after" });
+    if (!cleared) {
+      res.status(409).json({ success: false, code: "FINANCIAL_STATE_CHANGED", message: "The confirmation changed while you were reviewing it. Refresh and try again." });
+      return;
+    }
+    await logAudit({ action: "payment_confirmation_rejected", ...reviewer, entity: "Booking", targetId: booking._id.toString(),
+      metadata: { requestedBy: String(request.requestedBy), reason: note } });
+    res.status(200).json({ success: true, code: "PAYMENT_CONFIRMATION_REJECTED", message: "Payment confirmation rejected.", booking: cleared });
+    return;
+  }
+
+  if (!["received", "disputed"].includes(booking.paymentStatus)) {
+    res.status(409).json({ success: false, message: `Payment cannot move from ${booking.paymentStatus} to confirmed.` });
+    return;
+  }
+  const session = await mongoose.startSession();
+  let confirmed: any = null;
+  try {
+    await session.withTransaction(async () => {
+      await assertPaymentConfirmable(booking, request.evidenceReference, session);
+      confirmed = await Booking.findOneAndUpdate(
+        { ...guard, paymentStatus: booking.paymentStatus },
+        {
+          $set: {
+            paymentStatus: "confirmed",
+            paymentConfirmedAt: booking.paymentConfirmedAt || new Date(),
+            paymentEvidenceReference: request.evidenceReference,
+            paymentNote: `${request.note} | Second reviewer: ${note}`,
+          },
+          $unset: { paymentConfirmationRequest: 1 },
+        },
+        { returnDocument: "after", session },
+      ).populate("student", "name").populate("tutor", "name");
+      if (!confirmed) throw Object.assign(new Error("Financial state changed"), { code: "FINANCIAL_STATE_CHANGED" });
+      await logAudit({
+        action: "payment_confirmed", ...reviewer, entity: "Booking", targetId: booking._id.toString(),
+        metadata: { amount: confirmed.amount, requestedBy: String(request.requestedBy), reviewedBy: reviewer.actorId, evidenceReference: request.evidenceReference },
+      }, session);
+    });
+  } catch (error) {
+    if (mapConfirmationError(error, res)) return;
+    throw error;
+  } finally { await session.endSession(); }
+
+  try {
+    const studentUser = await User.findById(confirmed.student?._id || confirmed.student).select("email");
+    if (studentUser) {
+      const { subject, html } = paymentConfirmedEmail(confirmed.student?.name || "Student", confirmed.tutor?.name || "Tutor", confirmed.amount);
+      await sendEmail({ to: studentUser.email, subject, html });
+    }
+  } catch (err) {
+    console.error("Failed to send payment confirmation email:", err);
+  }
+  res.status(200).json({ success: true, code: "PAYMENT_CONFIRMED", message: "Payment confirmed by second reviewer.", booking: confirmed });
 };
 
 // @desc    Update booking payment status
@@ -651,6 +884,11 @@ export const updatePaymentStatus = async (
     return;
   }
 
+  if (paymentStatus === "confirmed") {
+    await requestPaymentConfirmation(req, res, booking, paymentEvidenceReference.trim(), paymentNote || "");
+    return;
+  }
+
   // Update only fields that are provided
   if (paymentStatus !== undefined) booking.paymentStatus = paymentStatus;
   // Keep the original confirmation time when a dispute is later resolved.
@@ -686,20 +924,6 @@ export const updatePaymentStatus = async (
         const refundInReview = await RefundRequest.exists({ booking: booking!._id, status: "approved", settlementReference: { $exists: true } }).session(session);
         if (refundInReview) throw Object.assign(new Error("An external refund is awaiting review; the tutor payout must remain held."), { code: "REFUND_RECONCILIATION_PENDING" });
       }
-      if (paymentStatus === "confirmed") {
-        const student = booking!.student as any;
-        if (!student) throw new ParentBookingPolicyError("STUDENT_ACCOUNT_UNAVAILABLE", "The student account is unavailable. Finance must reconcile the booking before payment confirmation.");
-        if (booking!.request && booking!.bid) {
-          await assertParentBookingPolicy({ student: student._id || student, request: booking!.request, bid: booking!.bid,
-            amount: booking!.studentTotal, currency: booking!.currency || "PKR", session });
-        } else {
-          // Legacy bookings without these links cannot prove a minor's exact
-          // guardian approval or spending authorization; do not infer it.
-          const account = await User.findById(student._id || student).select("role isMinor").session(session);
-          if (!account || !["student", "parent"].includes(account.role)) throw new ParentBookingPolicyError("STUDENT_ACCOUNT_UNAVAILABLE", "The student account is unavailable. Finance must reconcile the booking before payment confirmation.");
-          if (account.role === "student" && account.isMinor) throw new ParentBookingPolicyError("PARENT_POLICY_RECONCILIATION_REQUIRED", "This legacy booking is missing the request or offer needed to verify guardian approval.");
-        }
-      }
       const updatedBooking = await Booking.findOneAndUpdate(
         { _id: booking!._id, ...previousFinancialState },
         { $set: changes },
@@ -716,10 +940,6 @@ export const updatePaymentStatus = async (
         metadata: { previousPaymentStatus: previousFinancialState.paymentStatus, paymentStatus: updatedBooking.paymentStatus,
           previousPayoutStatus: previousFinancialState.payoutStatus, payoutStatus: updatedBooking.payoutStatus,
           reason: paymentNote || payoutNote },
-      }, session);
-      if (paymentStatus === "confirmed") await logAudit({
-        action: "payment_confirmed", actor: req.user?.name || "Admin", actorId: req.user?._id?.toString(),
-        entity: "Booking", targetId: updatedBooking._id.toString(), metadata: { amount: updatedBooking.amount },
       }, session);
     });
   } catch (error) {
@@ -740,21 +960,6 @@ export const updatePaymentStatus = async (
   if (!transactionResult.booking) throw new Error("Financial update did not complete");
   booking = transactionResult.booking;
 
-  if (paymentStatus === "confirmed") {
-    try {
-      const studentUser = await User.findById(booking.student).select("email");
-      if (studentUser) {
-        const { subject, html } = paymentConfirmedEmail(
-          (booking.student as any)?.name || "Student",
-          (booking.tutor as any)?.name || "Tutor",
-          booking.amount
-        );
-        await sendEmail({ to: studentUser.email, subject, html });
-      }
-    } catch (err) {
-      console.error("Failed to send payment confirmation email:", err);
-    }
-  }
   if (payoutStatus === "paid") {
     await logAudit({
       action: "payout_marked_paid",
@@ -883,6 +1088,7 @@ export const verifyExternalPayout = async (req: AuthRequest, res: Response): Pro
         { new: true, session }
       );
       if (!changed) throw Object.assign(new Error("Payout was already reconciled or changed."), { statusCode: 409 });
+      await activatePendingRecoveries([changed._id], session); // booking-level payout is final: refund receivables become recoverable
       const priorEvent = await PaymentLedger.exists({ provider: "external_transfer", providerEventId: `payout-${changed._id}` }).session(session);
       if (priorEvent) throw Object.assign(new Error("A payout ledger event already exists; reconcile it before retrying."), { statusCode: 409 });
       await PaymentLedger.findOneAndUpdate(
@@ -996,7 +1202,7 @@ export const updateBookingStatus = async (
 
    // ── Trigger referral credit when admin marks booking as completed ──
    if (status === "completed" && previousStatus !== "completed" && booking.isFirstSession) {
-     await creditReferrerOnFirstBooking(booking.student.toString());
+     await creditReferrerOnFirstBooking(String((booking.student as any)?._id ?? booking.student));
    }
 
   // The lifecycle worker sends one delayed, idempotent review invitation
@@ -1011,13 +1217,13 @@ export const updateBookingStatus = async (
   };
 
   if (statusMessages[status]) {
-    await sendNotification(io, booking.student.toString(), {
+    await sendNotification(io, String((booking.student as any)?._id ?? booking.student), {
       title: "📅 Booking Update",
       message: statusMessages[status],
       type: "booking",
       link: "/dashboard",
     });
-    await sendNotification(io, booking.tutor.toString(), {
+    await sendNotification(io, String((booking.tutor as any)?._id ?? booking.tutor), {
       title: "📅 Booking Update",
       message: statusMessages[status],
       type: "booking",
@@ -1063,8 +1269,8 @@ export const getPayouts = async (req: AuthRequest, res: Response): Promise<void>
   const pendingOnes  = allConfirmed.filter(b => b.payoutStatus !== "paid");
   const paidOnes     = allConfirmed.filter(b => b.payoutStatus === "paid");
 
-  const totalPendingAmount = pendingOnes.reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
-  const totalPaidAmount    = paidOnes.reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
+  const totalPendingAmount = sumMoney(pendingOnes.map(b => b.tutorPayout || 0));
+  const totalPaidAmount    = sumMoney(paidOnes.map(b => b.tutorPayout || 0));
 
   res.status(200).json({
     success: true,
@@ -1149,11 +1355,14 @@ export const getAnalytics = async (req: AuthRequest, res: Response): Promise<voi
   };
   for (const group of monthFinancialGroups) {
     const entry = bucket(group._id, group.records); if (!entry) continue;
-    entry.revenueThisMonth += group.revenue; entry.platformFeeThisMonth += group.fee; entry.missingAmounts += group.missingAmounts;
+    entry.revenueThisMonth = roundMoney(entry.revenueThisMonth + group.revenue);
+    entry.platformFeeThisMonth = roundMoney(entry.platformFeeThisMonth + group.fee);
+    entry.missingAmounts = roundMoney(entry.missingAmounts + group.missingAmounts);
   }
   for (const group of pendingPayoutGroups) {
     const entry = bucket(group._id, group.records); if (!entry) continue;
-    entry.pendingPayouts += group.total; entry.missingAmounts += group.missingAmounts;
+    entry.pendingPayouts = roundMoney(entry.pendingPayouts + group.total);
+    entry.missingAmounts = roundMoney(entry.missingAmounts + group.missingAmounts);
   }
 
   // ── Plan breakdown ──
@@ -1441,10 +1650,10 @@ export const generateReport = async (req: AuthRequest, res: Response): Promise<v
   // Pending/failed/cancelled payment attempts are not revenue. Admin fee changes
   // must not silently rewrite the amounts charged in historical bookings.
   const paidBookings = bookings.filter(b => b.paymentStatus === "confirmed");
-  const totalRevenue = paidBookings.reduce((sum, b) => sum + (b.subtotal || 0), 0);
-  const platformFeeTotal = paidBookings.reduce((sum, b) => sum + (b.studentFee || 0) + (b.tutorFee || 0), 0);
-  const gstTotal = paidBookings.reduce((sum, b) => sum + (b.tax || 0), 0);
-  const tutorPayoutTotal = paidBookings.reduce((sum, b) => sum + (b.tutorNet || 0), 0);
+  const totalRevenue = sumMoney(paidBookings.map(b => b.subtotal || 0));
+  const platformFeeTotal = sumMoney(paidBookings.map(b => (b.studentFee || 0) + (b.tutorFee || 0)));
+  const gstTotal = sumMoney(paidBookings.map(b => b.tax || 0));
+  const tutorPayoutTotal = sumMoney(paidBookings.map(b => b.tutorNet || 0));
 
   const bookingsByStatus = {
     upcoming:  bookings.filter(b => b.status === "upcoming").length,
@@ -1470,7 +1679,7 @@ export const generateReport = async (req: AuthRequest, res: Response): Promise<v
       tutorMap[tid] = { name: tutor.name, email: tutor.email, bookings: 0, earnings: 0, avgRating: 0, totalReviews: 0 };
     }
     tutorMap[tid].bookings++;
-    tutorMap[tid].earnings += b.paymentStatus === "confirmed" ? (b.tutorNet || 0) : 0;
+    tutorMap[tid].earnings = roundMoney(tutorMap[tid].earnings + (b.paymentStatus === "confirmed" ? (b.tutorNet || 0) : 0));
   }
 
   // Add ratings from TutorProfile

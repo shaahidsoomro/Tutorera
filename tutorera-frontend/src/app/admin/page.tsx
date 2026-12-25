@@ -24,6 +24,7 @@ interface ControlTowerData {
     failedPayments: number;
     openSafetyCases: number;
     disputedBookings: number;
+    staleCheckoutHolds?: number;
   };
   urgentActions: {
     id: string;
@@ -304,6 +305,16 @@ export default function AdminControlTowerPage() {
       border: STATUS_COLORS.warning?.border ?? "#fde68a",
       link: "/admin/disputes",
       highlight: (pulse?.disputedBookings ?? 0) > 0,
+    },
+    {
+      title: "Stale Checkout Holds",
+      value: pulse?.staleCheckoutHolds ?? 0,
+      label: "Past Expiry, Awaiting Review",
+      icon: <AlertTriangle size={20} color={STATUS_COLORS.warning?.color ?? "#d97706"} />,
+      bg: STATUS_COLORS.warning?.bg ?? "#fffbeb",
+      border: STATUS_COLORS.warning?.border ?? "#fde68a",
+      link: "/admin/reconciliation",
+      highlight: (pulse?.staleCheckoutHolds ?? 0) > 0,
     },
   ];
 

@@ -53,7 +53,7 @@ describe("checkout creation safety", () => {
   });
 
   it("preserves an expired request hold while a checkout outcome remains unknown", async () => {
-    const student = await User.create({ name: "Student", email: "guard-student@test.local", password: "password123", role: "student" });
+    const student = await User.create({ name: "Student", email: "guard-student@test.local", password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") });
     const tutor = await User.create({ name: "Tutor", email: "guard-tutor@test.local", password: "password123", role: "tutor" });
     const requirement = await Request.create({ student: student._id, subject: "Math", level: "Matric", description: "Math help", budget: 100, schedule: "Evenings", status: "awaiting_payment" });
     const bid = await Bid.create({ request: requirement._id, tutor: tutor._id, amount: 100, initialStudentRate: 100, message: "Available", status: "payment_pending", expiresAt: new Date(Date.now() + 86400000), paymentPendingExpiresAt: new Date(Date.now() - 1000) });

@@ -6,8 +6,10 @@
     "dev": "nodemon --exec ts-node src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "jest --runInBand",
-    "test:watch": "jest --watch --runInBand",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
+    "test:ci": "node --experimental-vm-modules node_modules/jest/bin/jest.js --maxWorkers=2 --workerIdleMemoryLimit=1GB --logHeapUsage",
+    "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch --runInBand",
+    "test:evaluation": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.config.js src/tests/supervisor-agent.test.ts src/tests/supervisor-governed.int.test.ts src/tests/actionProposal.int.test.ts src/tests/evaluation.int.test.ts --runInBand --no-cache --forceExit",
     "test:marketplace": "npm run build && node --test test/*.test.js",
     "backfill:tracking": "ts-node src/scripts/backfillTutorTracking.ts",
     "migrate:subject-eligibility": "ts-node src/scripts/migrateSubjectEligibility.ts",
@@ -15,6 +17,7 @@
     "audit:age-review-index": "ts-node src/scripts/auditAgeReviewIndexes.ts",
     "promote:super-admin": "ts-node src/scripts/promoteSuperAdmin.ts",
     "geo:import": "ts-node src/scripts/importGeoNames.ts",
+    "migrate:legacy-claim-evidence": "ts-node src/scripts/migrateLegacyClaimEvidence.ts",
     "migrate:pk": "ts-node src/scripts/migrateLegacyPakistan.ts",
     "smoke:api": "node scripts/smoke-api.mjs https://api.tutorera.ac.pk",
     "seed:zoology-rules": "ts-node src/scripts/seedZoologyEligibilityRules.ts",
@@ -49,7 +52,7 @@
     "helmet": "^8.3.0",
     "hpp": "^0.2.3",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "9.7.2",
+    "mongoose": "9.13.6",
     "multer": "^2.1.1",
     "nodemailer": "^10.0.15",
     "pdfkit": "^0.19.1",
@@ -83,5 +86,8 @@
     "ts-jest": "^29.4.12",
     "ts-node": "^10.9.2",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "unzipper": "0.12.5"
   }
 }

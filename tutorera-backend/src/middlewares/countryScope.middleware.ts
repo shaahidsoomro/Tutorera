@@ -32,7 +32,11 @@ export const enforceCountryScope = (req: AuthRequest, res: Response, next: NextF
   // This middleware is mounted at the top-level admin router, so req.path
   // is the full path (e.g. /api/v1/admin/bookings) without any prefix
   // stripping.
-  const supported = ["/marketplace/requests", "/marketplace/offers", "/markets", "/geography", "/onboarding", "/users", "/safety/cases", "/integrity", "/admin/applications", "/bookings", "/payouts"].some((prefix) => req.path.includes(prefix));
+  // req.baseUrl restores the mount prefix that Express strips inside a
+  // router.use(path) middleware (e.g. the tracking router mounts this at
+  // /admin/applications), so req.path alone would be just "/" or "/:id".
+  const fullPath = `${req.baseUrl || ""}${req.path}`;
+  const supported = ["/marketplace/requests", "/marketplace/offers", "/markets", "/geography", "/onboarding", "/users", "/safety/cases", "/integrity", "/admin/applications", "/bookings", "/payouts", "/tutor-reverification", "/finance/tutor-recoveries"].some((prefix) => fullPath.includes(prefix));
   if (!supported) {
     res.status(403).json({ success: false, code: "COUNTRY_SCOPE_ROUTE_UNSUPPORTED", message: "This administrative resource is not yet available in country-scoped mode." });
     return;

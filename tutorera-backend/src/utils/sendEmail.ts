@@ -20,7 +20,13 @@ const sendEmail = async (options: EmailOptions): Promise<void> => {
   const templateId = options.templateId || inferTemplateId(options.subject);
   const job = await enqueueEmail({ ...options, eventType, templateId });
   // Preserve the existing caller contract while keeping failed work durable.
-  await deliverOutboxEmail(job._id.toString());
+  try {
+    await deliverOutboxEmail(job._id.toString());
+  } catch (error) {
+    // The outbox has already persisted the message and retry schedule. Email
+    // delivery must not turn a successful user action into an API failure.
+    console.error("[email] immediate delivery failed; queued for retry", error);
+  }
 };
 
 function inferEventType(subject: string): string {
