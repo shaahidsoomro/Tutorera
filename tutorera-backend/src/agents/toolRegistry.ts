@@ -281,6 +281,15 @@ export const TOOL_DEFINITIONS: ToolContract[] = [
     options: { timeoutMs: 12000, costClass: "medium" },
   }),
   defineTool({
+    name: "dataset_health",
+    description: "Returns source freshness, document counts, and index status for key data collections.",
+    agentId: "platform-intelligence",
+    permissions: ["agent.platform.read"],
+    dataSensitivity: "operational",
+    handler: toolHandlers.datasetHealthHandler,
+    options: { timeoutMs: 8000, costClass: "low" },
+  }),
+  defineTool({
     name: "policy_search",
     description:
       "Retrieves effective policy, SOP, compliance, or regulation sections matching a query, filtered by jurisdiction/country, audience, sensitivity, document type, and effective date. Returns citations for grounded answers.",

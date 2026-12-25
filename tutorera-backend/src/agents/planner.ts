@@ -25,13 +25,14 @@ const OVERVIEW_TOOLS = [
   "student_counts",
   "booking_counts",
   "platform_verification_trends",
+  "dataset_health",
 ];
 
 const AGENT_SUMMARY_TOOLS: Record<AgentId, string[]> = {
   "tutor-operations": ["tutor_counts", "tutor_profile_completeness", "tutor_subject_coverage"],
   "student-operations": ["student_counts", "student_registration_trends", "student_subject_demand"],
   "booking-learning": ["booking_counts", "booking_conversion_rate", "booking_unmatched_requests"],
-  "platform-intelligence": ["platform_kpis", "platform_data_quality", "platform_role_anomalies"],
+  "platform-intelligence": ["platform_kpis", "platform_data_quality", "platform_role_anomalies", "dataset_health"],
 };
 
 const INTENT_RULES: IntentRule[] = [
@@ -266,6 +267,12 @@ const INTENT_RULES: IntentRule[] = [
     tools: ["student_subject_demand", "booking_subject_demand"],
   },
   {
+    intent: "demand_analysis",
+    patterns: [/demand\s+analysis/i, /open\s+request\s+demand/i, /demand\s+overview/i],
+    agents: ["student-operations", "booking-learning"],
+    tools: ["student_subject_demand", "booking_subject_demand"],
+  },
+  {
     intent: "booking_trends",
     patterns: [/booking\s+trends?/i, /bookings?\s+over\s+time/i],
     agents: ["booking-learning"],
@@ -377,6 +384,7 @@ const INTENT_LABELS: Record<string, string> = {
   tutor_onboarding_status: "tutor onboarding completeness",
   geo_distribution: "geographic distribution",
   subject_demand: "subject demand",
+  demand_analysis: "demand analysis",
   booking_trends: "booking trends",
   platform_overview: "platform overview",
   policy_question: "policy question",

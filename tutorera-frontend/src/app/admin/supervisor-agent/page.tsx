@@ -53,6 +53,10 @@ interface ExecutionResult {
   executionDurationMs: number;
   generatedAt: string;
   warnings: string[];
+  answer?: string | null;
+  anomalies?: { alertId: string; severity: string; category: string; message: string; timestamp: string; toolName?: string }[];
+  citations?: { type: string; id: string; title: string }[];
+  confidence?: "high" | "medium" | "low";
 }
 
 interface HistoryEntry {
@@ -392,6 +396,43 @@ export default function SupervisorAgentPage() {
                 >
                   {result.warnings.map((w, i) => (
                     <div key={i}>⚠️ {w}</div>
+                  ))}
+                </div>
+              )}
+
+              {result.answer && (
+                <div
+                  style={{
+                    background: "#eff6ff",
+                    border: "1px solid #bfdbfe",
+                    borderRadius: 8,
+                    padding: "0.75rem",
+                    marginBottom: "1rem",
+                    fontSize: 13,
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  <strong>Synthesized answer (governed):</strong>
+                  <div style={{ marginTop: 4 }}>{result.answer}</div>
+                </div>
+              )}
+
+              {result.anomalies && result.anomalies.length > 0 && (
+                <div
+                  style={{
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    borderRadius: 8,
+                    padding: "0.75rem",
+                    marginBottom: "1rem",
+                    fontSize: 13,
+                  }}
+                >
+                  <strong>Anomaly alerts:</strong>
+                  {result.anomalies.map((a) => (
+                    <div key={a.alertId} style={{ marginTop: 4 }}>
+                      [{a.severity.toUpperCase()}] {a.category}: {a.message}
+                    </div>
                   ))}
                 </div>
               )}

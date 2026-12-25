@@ -16,7 +16,7 @@ import {
   toolResult,
 } from "./toolHelpers";
 import { baseInput, statusInput, policySearchInput } from "./toolSchemas";
-import { searchPolicies, citePolicy } from "./rag/retrieval";
+import { searchPolicies, citePolicy, POLICY_DOCUMENTS } from "./rag/retrieval";
 
 const ACTIVE_REQUEST_STATUSES = ["open", "published", "receiving_offers"] as const;
 
@@ -1138,6 +1138,53 @@ export const platformAuditSummaryHandler: ToolHandler = async (input, context) =
   );
 };
 
+export const datasetHealthHandler: ToolHandler = async (input, context) => {
+  statusInput.parse(input);
+  const limitations = [
+    "Counts are point-in-time and may change between queries.",
+    "Index health is a best-effort status; deep index diagnostics require database admin access.",
+  ];
+
+  const [totalUsers, totalTutors, totalStudents, totalBookings, totalRequests, totalPolicies] = await Promise.all([
+    User.countDocuments({ isDeleted: { $ne: true } }),
+    User.countDocuments({ role: "tutor", isDeleted: { $ne: true } }),
+    User.countDocuments({ role: "student", isDeleted: { $ne: true } }),
+    Booking.countDocuments({}),
+    Request.countDocuments({}),
+    Promise.resolve(POLICY_DOCUMENTS.length),
+  ]);
+
+  return toolResult(
+    {
+      datasetHealth: {
+        sources: [
+          { source: "User", documentCount: totalUsers, freshness: "realtime" },
+          { source: "TutorProfile", documentCount: totalTutors, freshness: "realtime" },
+          { source: "StudentProfile", documentCount: totalStudents, freshness: "realtime" },
+          { source: "Booking", documentCount: totalBookings, freshness: "realtime" },
+          { source: "Request", documentCount: totalRequests, freshness: "realtime" },
+          { source: "PolicyStore", documentCount: totalPolicies, freshness: "realtime" },
+        ],
+        totalDocuments: totalUsers + totalTutors + totalStudents + totalBookings + totalRequests + totalPolicies,
+        indexStatus: "available",
+        asOf: new Date().toISOString(),
+      },
+      note: "Source freshness and document counts. Does not constitute a full index health audit.",
+    },
+    totalUsers + totalTutors + totalStudents + totalBookings + totalRequests + totalPolicies,
+    realtimeFreshness("User,TutorProfile,StudentProfile,Booking,Request,PolicyStore"),
+    limitations,
+    {
+      totalUsers,
+      totalTutors,
+      totalStudents,
+      totalBookings,
+      totalRequests,
+      totalPolicies,
+    }
+  );
+};
+
 export const policySearchHandler: ToolHandler = async (input, context) => {
   const params = policySearchInput.parse(input);
   const searchResult = searchPolicies(params.query, {
@@ -1254,4 +1301,5 @@ export const toolHandlers: Record<string, ToolHandler> = {
   platformComplianceIndicatorsHandler: platformComplianceIndicatorsHandler,
   platformRiskIndicatorsHandler: platformRiskIndicatorsHandler,
   platformAuditSummaryHandler: platformAuditSummaryHandler,
+  datasetHealthHandler: datasetHealthHandler,
 };
