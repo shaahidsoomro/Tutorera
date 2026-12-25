@@ -1,8 +1,10 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
+import { minorUnitField } from "./minorUnits";
 
 export interface IOfferNegotiation extends Document {
   offer: Types.ObjectId; senderUser: Types.ObjectId; senderRole: "student" | "tutor";
   amount: number;
+  amountMinor?: number;
   currency?: string;            // ISO 4217 — the currency of this counter-offer amount
   amountUSD?: number;           // normalised USD equivalent at time of submission
   message?: string; sequenceNumber: number; expiresAt: Date;
@@ -16,6 +18,7 @@ const schema = new Schema<IOfferNegotiation>({
   senderUser: { type: Schema.Types.ObjectId, ref: "User", required: true },
   senderRole: { type: String, enum: ["student", "tutor"], required: true },
   amount: { type: Number, required: true, min: 1 },
+  amountMinor: minorUnitField(),
   // Optional only for legacy history rows. New writes inherit the offer currency.
   currency: { type: String, uppercase: true, trim: true },
   amountUSD: { type: Number, min: 0 },

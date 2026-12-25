@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
+import { minorUnitField } from "./minorUnits";
 
 export type PayoutState =
   | "pending"      // Identified as eligible; not yet sent to admin
@@ -12,6 +13,7 @@ export type PayoutState =
 export interface IPayoutRecoveryOffset {
   recovery: Types.ObjectId;
   amount: number;
+  amountMinor?: number;
   appliedAt: Date;
   /** Set when the batch failed and the offset was handed back to the receivable. */
   reversedAt?: Date;
@@ -26,10 +28,13 @@ export interface ITutorPayout extends Document {
   currency: string;
   /** Net amount to transfer: sum of booking payouts minus recoveryOffsetTotal. May be 0, never negative. */
   totalAmount: number;
+  totalAmountMinor?: number;
   /** Sum of the booking payouts before recovery offsets. Absent on batches created before recoveries existed. */
   grossAmount?: number;
+  grossAmountMinor?: number;
   /** Total clawed back from this batch to settle TutorRecovery receivables. */
   recoveryOffsetTotal?: number;
+  recoveryOffsetTotalMinor?: number;
   recoveryOffsets?: IPayoutRecoveryOffset[];
   /** True when the system completed a zero-net batch (fully offset by tutor recoveries) without a transfer. */
   autoCompleted?: boolean;
@@ -63,13 +68,17 @@ const tutorPayoutSchema = new Schema<ITutorPayout>(
     bookings: [{ type: Schema.Types.ObjectId, ref: "Booking" }],
     currency: { type: String, required: true, trim: true },
     totalAmount: { type: Number, required: true, min: 0 },
+    totalAmountMinor: minorUnitField(),
     grossAmount: { type: Number, min: 0 },
+    grossAmountMinor: minorUnitField(),
     recoveryOffsetTotal: { type: Number, default: 0, min: 0 },
+    recoveryOffsetTotalMinor: minorUnitField(),
     autoCompleted: { type: Boolean },
     recoveryOffsets: [{
       _id: false,
       recovery: { type: Schema.Types.ObjectId, ref: "TutorRecovery", required: true },
       amount: { type: Number, required: true, min: 0.01 },
+      amountMinor: minorUnitField(),
       appliedAt: { type: Date, required: true },
       reversedAt: { type: Date },
     }],

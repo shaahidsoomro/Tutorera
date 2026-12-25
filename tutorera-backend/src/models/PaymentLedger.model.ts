@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
+import { minorUnitField } from "./minorUnits";
 
 export interface IPaymentLedger extends Document {
   booking?: Types.ObjectId;
@@ -13,15 +14,24 @@ export interface IPaymentLedger extends Document {
     | "payout.recovery_offset" | "payout.recovery_offset_reversed" | "platform.absorbed_loss";
   status: "pending" | "succeeded" | "failed" | "refunded" | "processing";
   grossAmount: number;
+  grossAmountMinor?: number;
   currency: string;
   studentPayment: number;
+  studentPaymentMinor?: number;
   studentFee: number;
+  studentFeeMinor?: number;
   tutorFee: number;
+  tutorFeeMinor?: number;
   tax: number;
+  taxMinor?: number;
   gatewayFee: number;
+  gatewayFeeMinor?: number;
   refundAmount: number;
+  refundAmountMinor?: number;
   tutorPayable: number;
+  tutorPayableMinor?: number;
   platformNet: number;
+  platformNetMinor?: number;
   settlementStatus: "unsettled" | "expected" | "settled" | "reconciled" | "exception";
   feeSnapshot?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
@@ -44,17 +54,26 @@ const paymentLedgerSchema = new Schema<IPaymentLedger>(
     eventType: { type: String, enum: ["checkout.created", "payment.succeeded", "payment.failed", "payment.refunded", "payout.requested", "payout.completed", "manual.adjustment", "payout.recovery_offset", "payout.recovery_offset_reversed", "platform.absorbed_loss"], required: true },
     status: { type: String, enum: ["pending", "succeeded", "failed", "refunded", "processing"], required: true },
     grossAmount: { type: Number, required: true, min: 0 },
+    grossAmountMinor: minorUnitField(),
     // Historical rows retain their stored currency. New ledgers are created
     // in the active market's USD settlement currency.
     currency: { type: String, required: true, trim: true, default: "USD" },
     studentPayment: { type: Number, default: 0, min: 0 },
+    studentPaymentMinor: minorUnitField(),
     studentFee: { type: Number, default: 0, min: 0 },
+    studentFeeMinor: minorUnitField(),
     tutorFee: { type: Number, default: 0, min: 0 },
+    tutorFeeMinor: minorUnitField(),
     tax: { type: Number, default: 0, min: 0 },
+    taxMinor: minorUnitField(),
     gatewayFee: { type: Number, default: 0, min: 0 },
+    gatewayFeeMinor: minorUnitField(),
     refundAmount: { type: Number, default: 0, min: 0 },
+    refundAmountMinor: minorUnitField(),
     tutorPayable: { type: Number, default: 0, min: 0 },
+    tutorPayableMinor: minorUnitField(),
     platformNet: { type: Number, default: 0 },
+    platformNetMinor: minorUnitField(),
     settlementStatus: { type: String, enum: ["unsettled", "expected", "settled", "reconciled", "exception"], default: "unsettled", index: true },
     feeSnapshot: { type: Schema.Types.Mixed, default: {} },
     metadata: { type: Schema.Types.Mixed, default: {} },
