@@ -58,7 +58,7 @@ import {
   type EvidenceComponent,
 } from "../services/tutorEvidence.service";
 import { safeMarkReverificationVerified } from "../services/tutorReverification.service";
-import { activatePendingRecoveries } from "../services/tutorRecovery.service";
+import { activatePendingRecoveries, cancelPendingRecoveries } from "../services/tutorRecovery.service";
 
 const BULK_VERIFY_MAX_TUTORS = 500;
 
@@ -931,8 +931,22 @@ export const updatePaymentStatus = async (
   const changes = booking.$getChanges().$set || {};
   const session = await mongoose.startSession();
   const transactionResult: { booking: typeof booking | null } = { booking: null };
+  let cancelledRecoveryCount = 0;
   try {
     await session.withTransaction(async () => {
+      // Same semantics as markPayoutFailed for a batch: the tutor was NOT paid, so a refund receivable raised while
+      // this payout was processing (pending_batch) would double-charge them. Cancel it (audited, revision-guarded,
+      // idempotent) and put the payout hold back, all in this transaction. Nothing was ever recovered from a
+      // pending_batch row and booking-level payouts net no offsets, so no amount is lost or counted twice.
+      if (payoutStatus === "failed") {
+        const cancelled = await cancelPendingRecoveries([booking!._id], session,
+          "Booking payout failed; the tutor was not paid, nothing to recover", req.user?._id);
+        cancelledRecoveryCount = cancelled.length;
+        if (cancelled.length) {
+          changes.payoutStatus = "held";
+          changes.payoutNote = `Payout failed (${payoutNote || "no reason given"}) after a student refund; payout held`.slice(0, 500);
+        }
+      }
       if (payoutStatus === "approved" || payoutStatus === "processing") {
         const refundInReview = await RefundRequest.exists({ booking: booking!._id, status: "approved", settlementReference: { $exists: true } }).session(session);
         if (refundInReview) throw Object.assign(new Error("An external refund is awaiting review; the tutor payout must remain held."), { code: "REFUND_RECONCILIATION_PENDING" });
@@ -952,7 +966,7 @@ export const updatePaymentStatus = async (
         targetId: updatedBooking._id.toString(),
         metadata: { previousPaymentStatus: previousFinancialState.paymentStatus, paymentStatus: updatedBooking.paymentStatus,
           previousPayoutStatus: previousFinancialState.payoutStatus, payoutStatus: updatedBooking.payoutStatus,
-          reason: paymentNote || payoutNote },
+          reason: paymentNote || payoutNote, ...(cancelledRecoveryCount ? { cancelledRecoveries: cancelledRecoveryCount } : {}) },
       }, session);
     });
   } catch (error) {
