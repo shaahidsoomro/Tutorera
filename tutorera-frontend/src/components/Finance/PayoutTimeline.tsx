@@ -10,6 +10,8 @@ type Payout = {
   tutorPayout: number; payoutStatus: string; payoutNote?: string;
   createdAt: string; payoutRequestedAt?: string; payoutApprovedAt?: string;
   payoutProcessingAt?: string; payoutPaidAt?: string; payoutFailedAt?: string;
+  // Recovery netting (optional: only present when the API reports the payout batch figures).
+  grossAmount?: number; recoveryOffsetTotal?: number; autoCompleted?: boolean; settlementMethod?: string;
 };
 
 type Response = { stats: { currencyTotals: { currency: string; pendingAmount: number; paidAmount: number }[] }; payouts: Payout[] };
@@ -68,6 +70,9 @@ export default function PayoutTimeline() {
           <div className={styles.cardTop}><div><h3>{payout.subject}</h3><p>{payout.studentName}</p></div><div className={styles.amount}><strong>{money(payout.tutorPayout, payout.currency)}</strong><span data-status={payout.payoutStatus}>{payout.payoutStatus.replace("_", " ")}</span></div></div>
           <ol className={styles.timeline} aria-label={`Payout timeline for ${payout.subject}`}>{steps.map(step => <li className={step.value ? styles.complete : ""} key={step.label}><i aria-hidden="true" /><b>{step.label}</b><small>{date(step.value) || "Not reached"}</small></li>)}</ol>
           {payout.payoutNote && <p className={styles.note}>{payout.payoutNote}</p>}
+          {(payout.recoveryOffsetTotal ?? 0) > 0 && <p className={styles.note}>{payout.autoCompleted || payout.settlementMethod === "recovery_offset" || payout.tutorPayout === 0
+            ? `Applied to outstanding balance: ${money(payout.recoveryOffsetTotal ?? 0, payout.currency)} of this payout covered an amount you owed from a refunded session, so no transfer was needed.`
+            : `Reduced by ${money(payout.recoveryOffsetTotal ?? 0, payout.currency)} to recover an amount owed from a refunded session${payout.grossAmount !== undefined ? ` (before recovery: ${money(payout.grossAmount, payout.currency)})` : ""}.`}</p>}
           {payout.payoutStatus === "pending" && <button className={styles.request} onClick={() => void request(payout._id)} disabled={requesting === payout._id}>{requesting === payout._id ? "Submitting…" : "Request payout"}</button>}
           {payout.payoutStatus === "processing" && <p className={styles.disclosure}>A settlement reference and arrival estimate will appear only after the payment provider confirms them.</p>}
         </article>;

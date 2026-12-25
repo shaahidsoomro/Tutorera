@@ -115,6 +115,9 @@ export default function BillingDisputeDetailPage() {
   const pendingAppeals = (dispute.appeals ?? []).filter((a) => a.status === "pending");
   const slaOverdue = isOpen && isPastDue(dispute.slaDueAt);
   const openTasks = (dispute.financeTasks ?? []).filter((t) => t.status === "open");
+  // The recovery hook may not be live yet: fall back to the task-level link, and render nothing when neither exists.
+  const recoveryId = dispute.recoveryId || (dispute.financeTasks ?? []).find((t) => t.type === "payout_recovery" && t.recoveryId)?.recoveryId;
+  const hasRecoveryTask = (dispute.financeTasks ?? []).some((t) => t.type === "payout_recovery");
 
   const run = async (path: string, body: Record<string, unknown>, onError: (m: string) => void, success: string) => {
     setBusy(true);
@@ -193,6 +196,22 @@ export default function BillingDisputeDetailPage() {
           ))}
         </div>
       </section>
+
+      {(recoveryId || hasRecoveryTask) && (
+        <section style={card} aria-label="Tutor payout recovery">
+          <h2 style={h2}>Tutor payout recovery</h2>
+          <p style={{ margin: 0, fontSize: "0.85rem", color: TEXT_COLORS.secondary }}>
+            {recoveryId
+              ? "The refund on this case is being recovered from the tutor's next payouts."
+              : "A payout recovery task exists for this case; the recovery record has not been linked yet."}
+          </p>
+          <p style={{ margin: "0.6rem 0 0" }}>
+            {recoveryId
+              ? <Link href={`/admin/tutor-recoveries?id=${recoveryId}`} style={{ color: C.accent, fontWeight: 700 }}>View linked recovery</Link>
+              : <Link href="/admin/tutor-recoveries" style={{ color: C.accent, fontWeight: 700 }}>Open tutor recoveries</Link>}
+          </p>
+        </section>
+      )}
 
       {(dispute.financeTasks?.length ?? 0) > 0 && (
         <section style={card} aria-label="Finance tasks">

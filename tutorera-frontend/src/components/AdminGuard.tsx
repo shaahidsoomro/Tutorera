@@ -37,6 +37,7 @@ const ROUTE_PREFIX_PERMISSIONS: Record<string, string> = {
   "/admin/student-ratings": "student.read",
   "/admin/tutor-ratings": "tutor.read",
   "/admin/billing-disputes": "claims.read",
+  "/admin/tutor-recoveries": "payout.read",
   "/admin/referrals": "growth.read",
 };
 

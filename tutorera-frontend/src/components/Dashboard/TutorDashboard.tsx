@@ -25,6 +25,7 @@ import CommissionCalculator from "./CommissionCalculator";
 import PlaceBidModal from "./PlaceBidModal";
 import RatingModal from "./RatingModal";
 import RescheduleModal from "./RescheduleModal";
+import TutorRecoveriesCard from "./TutorRecoveriesCard";
 import { addToCalendar } from "@/lib/addToCalendar";
 
 const C = UI_COLORS;
@@ -861,6 +862,9 @@ export default function TutorDashboard({ userName, userAvatar, userId }: Props) 
         {/* MY TUTOR APPLICATION — live status from /tutor/application-status */}
         <ReverificationBanner />
         <TutorApplicationStatusCard />
+
+        {/* Amounts owed (refund recoveries netted from payouts) */}
+        <TutorRecoveriesCard />
 
         {/* Stats */}
         <div className={s.stats}>
