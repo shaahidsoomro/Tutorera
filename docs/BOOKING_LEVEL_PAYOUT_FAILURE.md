@@ -12,9 +12,14 @@
 
 Pinned by `src/tests/booking-payout-failure.test.ts`.
 
-## Known gap (not changed; owner decision)
-`markPayoutFailed` (batch) cancels the batch bookings' `pending_batch` TutorRecovery receivables and re-holds those bookings, because the tutor was never paid and recovering a refund would double-charge them. The booking-level path does **not**: after `processing -> failed` a refund receivable raised while the payout was `processing` stays `pending_batch`.
+## Recovery handling on failure (applied)
+`updatePaymentStatus` now mirrors `markPayoutFailed` when a booking-level payout goes `processing -> failed`, in the same transaction as the status change:
+- the booking's `pending_batch` TutorRecovery receivable is cancelled via `cancelPendingRecoveries` (revision-guarded, audited as `tutor_recovery_cancelled`), because the tutor was not paid and recovering a refund would double-charge them;
+- if a receivable was cancelled the booking is put in `held` (note explains why) instead of plain `failed`, exactly like the batch path re-holds refunded bookings; the audit row carries `cancelledRecoveries`;
+- with no receivable the booking stays `failed` as before and retry (`failed -> approved | processing | held`) is unchanged.
 
-Impact is bounded: a `pending_batch` receivable is only activated (`activatePendingRecoveries`) when that booking's payout later completes, so no money is taken from the tutor early, and the tutor's own payout is unchanged. The cost is a dangling `pending_batch` row on a never-completed payout (visible in the recoveries list) and, if finance retries and completes the full payout, the refund is recovered from future payouts (correct) rather than withheld up front.
+Why nothing is lost or double counted: a `pending_batch` row has never been netted (`amountRecovered = 0`), and booking-level payouts net no recovery offsets (offsets exist only on batches, restored by `reverseRecoveryOffsets` on batch failure), so the tutor's other `open` receivables are untouched and are netted exactly once by a later batch. A repeat failure request is `409` before any recovery code runs.
 
-Proposed fix, if wanted: inside the existing transaction for `payoutStatus === "failed"`, call `cancelPendingRecoveries([booking._id], session, reason, actorId)` and, when it returns the booking, set `payoutStatus: "held"` with a note (same as the batch path). Not applied because it changes the status an admin asked for in a money flow.
+Note: a `pending_batch` receivable has no earlier "open" state to return to (it is created as `pending_batch` precisely because the payout was processing), so cancellation is the same outcome the batch path produces.
+
+Pinned by `src/tests/booking-payout-failure.test.ts`.

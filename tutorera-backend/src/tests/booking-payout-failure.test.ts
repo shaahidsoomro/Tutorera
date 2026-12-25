@@ -7,6 +7,7 @@ import TutorPayout from "../models/TutorPayout.model";
 import TutorRecovery from "../models/TutorRecovery.model";
 import AuditLog from "../models/AuditLog.model";
 import { createTutorRecovery } from "../services/tutorRecovery.service";
+import { createPayoutRequests } from "../services/payout.service";
 
 jest.mock("../utils/sendEmail", () => jest.fn().mockResolvedValue(undefined));
 beforeAll(() => { process.env.JWT_SECRET = "test-secret-at-least-16-chars"; });
@@ -15,7 +16,7 @@ beforeAll(() => { process.env.JWT_SECRET = "test-secret-at-least-16-chars"; });
  * Booking-level payout failure / retry. There is no separate endpoint: it is the
  * existing PATCH /admin/bookings/:id/payment transition table (processing -> failed,
  * failed -> approved | processing | held). These tests pin the guards that make that
- * path safe; see docs/BOOKING_LEVEL_PAYOUT_FAILURE.md for the one known gap.
+ * path safe and its recovery handling; see docs/BOOKING_LEVEL_PAYOUT_FAILURE.md.
  */
 describe("booking-level payout failure and retry (PATCH /admin/bookings/:id/payment)", () => {
   let n = 0;
@@ -85,14 +86,58 @@ describe("booking-level payout failure and retry (PATCH /admin/bookings/:id/paym
     expect((await Booking.findById(b._id).lean())!.payoutStatus).toBe("processing");
   });
 
-  it("KNOWN GAP (documented, not changed): failing a booking-level payout leaves its pending_batch recovery in place", async () => {
+  it("fails a processing payout carrying a pending_batch receivable like markPayoutFailed: cancelled, audited, payout held, once", async () => {
     const finance = await loginAs("finance");
     const b = await processingBooking();
     const { recovery } = await createTutorRecovery({ bookingId: b._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: 30 });
     expect(recovery.status).toBe("pending_batch");
     await patch(finance, b._id, { payoutStatus: "failed", payoutNote: "Bank rejected the transfer" }).expect(200);
-    // The batch path (markPayoutFailed) cancels this receivable; the booking-level path does not. Nothing is lost
-    // either way (the receivable is only ever activated if the payout later completes).
-    expect((await TutorRecovery.findById(recovery._id).lean())!.status).toBe("pending_batch");
+
+    expect(await TutorRecovery.findById(recovery._id).lean()).toMatchObject({ status: "cancelled", amountRecovered: 0, amountWrittenOff: 0 });
+    const saved = (await Booking.findById(b._id).lean())!;
+    expect(saved.payoutStatus).toBe("held"); // same hold the batch path applies after a refund
+    expect(saved.payoutFailedAt).toBeTruthy();
+    expect(await AuditLog.countDocuments({ action: "tutor_recovery_cancelled", targetId: String(recovery._id) })).toBe(1);
+    const audit = (await AuditLog.findOne({ action: "booking_financial_state_changed", targetId: b._id.toString() }).lean())!;
+    expect(audit.metadata).toMatchObject({ previousPayoutStatus: "processing", payoutStatus: "held", cancelledRecoveries: 1 });
+
+    // Idempotent: a repeat is refused and changes nothing further.
+    await patch(finance, b._id, { payoutStatus: "failed", payoutNote: "Bank rejected the transfer" }).expect(409);
+    expect(await AuditLog.countDocuments({ action: "tutor_recovery_cancelled", targetId: String(recovery._id) })).toBe(1);
+    expect((await TutorRecovery.findById(recovery._id).lean())!.revision).toBe(1);
+  });
+
+  it("failure, re-approval, then a new batch nets the tutor's other open receivable exactly once", async () => {
+    const finance = await loginAs("finance");
+    n += 1;
+    const [student, tutor] = await User.create([
+      { name: "S", email: `bpf-rs-${n}-${Date.now()}@test.com`, password: "password123", role: "student", dateOfBirth: new Date("1995-01-01") },
+      { name: "T", email: `bpf-rt-${n}-${Date.now()}@test.com`, password: "password123", role: "tutor" },
+    ]);
+    const mk = (o: Record<string, unknown>) => processingBooking({ student: student._id, tutor: tutor._id, ...o });
+    // An unrelated, already-open receivable against a booking the tutor was paid for.
+    const paid = await mk({ payoutStatus: "paid", payoutPaidAt: new Date() });
+    const { recovery: open } = await createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: 30 });
+    expect(open.status).toBe("open");
+    // A processing booking-level payout with its own pending_batch receivable fails.
+    const failing = await mk({});
+    const { recovery: pending } = await createTutorRecovery({ bookingId: failing._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: 20 });
+    await patch(finance, failing._id, { payoutStatus: "failed", payoutNote: "Bank rejected the transfer" }).expect(200);
+    await patch(finance, failing._id, { payoutStatus: "approved", payoutNote: "Re-approved after the hold review" }).expect(200);
+    expect((await Booking.findById(failing._id).lean())!.payoutStatus).toBe("approved");
+    // Failure touched neither the open receivable nor its offsets.
+    expect(await TutorRecovery.findById(open._id).lean()).toMatchObject({ status: "open", amountRecovered: 0, revision: 0 });
+    expect((await TutorRecovery.findById(pending._id).lean())!.status).toBe("cancelled");
+
+    // Next batch (a new pending booking for the same tutor) nets the open receivable once, never the cancelled one.
+    await mk({ payoutStatus: "pending", payoutRequestedAt: new Date(), payoutSettlementReference: undefined, payoutInitiatedBy: undefined });
+    await createPayoutRequests();
+    await createPayoutRequests(); // a second scan must not net it again
+    const batches = await TutorPayout.find({ tutor: tutor._id }).lean();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toMatchObject({ grossAmount: 80, recoveryOffsetTotal: 30, totalAmount: 50 });
+    expect(batches[0].recoveryOffsets).toHaveLength(1);
+    expect(await TutorRecovery.findById(open._id).lean()).toMatchObject({ status: "recovered", amountRecovered: 30 });
+    expect((await TutorRecovery.findById(pending._id).lean())!.amountRecovered).toBe(0);
   });
 });
