@@ -1364,7 +1364,7 @@ export const moderateUser = async (req: AuthRequest, res: Response): Promise<voi
 export const getStudent360 = async (req: AuthRequest, res: Response): Promise<void> => {
   const { id } = req.params;
   const user = await User.findById(id).select("-password").lean();
-  if (!user) {
+  if (!user || user.role !== "student") {
     res.status(404).json({ success: false, message: "Student not found" });
     return;
   }
@@ -1377,6 +1377,13 @@ export const getStudent360 = async (req: AuthRequest, res: Response): Promise<vo
   const totalSpent = bookings
     .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
     .reduce((s, b) => s + (b.studentTotal || b.subtotal || 0), 0);
+  const spendByCurrency = bookings
+    .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
+    .reduce<Record<string, number>>((totals, booking: any) => {
+      const currency = booking.currency || "USD";
+      totals[currency] = (totals[currency] || 0) + (booking.studentTotal || booking.subtotal || 0);
+      return totals;
+    }, {});
 
   res.json({
     success: true,
@@ -1385,6 +1392,7 @@ export const getStudent360 = async (req: AuthRequest, res: Response): Promise<vo
       requests,
       bookings,
       lifetimeSpend: totalSpent,
+      lifetimeSpendByCurrency: Object.entries(spendByCurrency).map(([currency, amount]) => ({ currency, amount })),
       totalRequestsCount: requests.length,
       completedBookingsCount: bookings.filter((b) => b.status === "completed").length,
     },

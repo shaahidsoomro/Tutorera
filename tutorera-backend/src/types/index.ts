@@ -42,6 +42,8 @@ export interface IUser extends Document {
   resetPasswordExpire?: Date;
   resetPasswordAttempts?: number;
   resetPasswordLockedUntil?: Date;
+  emailVerificationToken?: string;
+  emailVerificationExpire?: Date;
   referralCode?: string;
   referralCredit: number;
   referralCreditCurrency: string;

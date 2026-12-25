@@ -15,3 +15,6 @@ scripts/ci/migrate-render-to-cloudflare.ps1
 
 .env.local
 .env*.local
+
+# Local agent configuration — never commit
+.claude/

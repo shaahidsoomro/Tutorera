@@ -66,6 +66,9 @@ jobs:
       - name: Marketplace tests
         run: npm run test:marketplace
 
+      - name: Governed evaluation suite (CI gate)
+        run: npm run test:evaluation
+
       # Do not let an audit failure conceal independent compile/test failures.
       # The final gate still fails the job whenever the security audit fails.
       - name: Enforce production dependency security gate

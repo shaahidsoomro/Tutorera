@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import axios from "axios";
 import Link from "next/link";
 import { Users, ArrowLeft, RefreshCw, Search, BookOpen, CheckCircle, CreditCard, X } from "lucide-react";
 import api from "@/lib/axios";
@@ -39,19 +40,28 @@ export default function StudentsDirectoryPage() {
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [student360, setStudent360] = useState<Student360Data | null>(null);
   const [loading360, setLoading360] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const PAGE_SIZE = 50;
 
   const fetchStudents = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await api.get(`/admin/users?role=student&limit=${PAGE_SIZE}&page=${page}`);
       setStudents(res.data.users || []);
       setTotalPages(Math.ceil((res.data.total || 0) / PAGE_SIZE));
     } catch (err) {
       console.error("Failed to load students:", err);
-      showError("Failed to load students.");
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      const message = status === 401
+        ? "Your admin session expired. Please sign in again."
+        : status === 403
+          ? "You do not have permission to view students."
+          : "Students could not be loaded. Please try again.";
+      setError(message);
+      showError(message);
     } finally {
       setLoading(false);
     }
@@ -138,6 +148,11 @@ export default function StudentsDirectoryPage() {
       <div style={{ backgroundColor: UI_COLORS.surface, borderRadius: "0.75rem", border: `1px solid ${UI_COLORS.border}`, overflow: "hidden" }}>
         {loading ? (
           <div style={{ padding: "3rem", textAlign: "center", color: TEXT_COLORS.muted }}>Loading Students…</div>
+        ) : error ? (
+          <div style={{ padding: "3rem", textAlign: "center", color: STATUS_COLORS.danger.color }}>
+            <p style={{ margin: "0 0 1rem" }}>{error}</p>
+            <button onClick={fetchStudents} style={{ padding: "0.55rem 0.9rem", border: `1px solid ${UI_COLORS.border}`, borderRadius: "0.4rem", background: UI_COLORS.surface, fontWeight: 700, cursor: "pointer" }}>Retry</button>
+          </div>
         ) : filtered.length === 0 ? (
           <div style={{ padding: "3rem", textAlign: "center", color: TEXT_COLORS.muted }}>No students found matching query.</div>
         ) : (

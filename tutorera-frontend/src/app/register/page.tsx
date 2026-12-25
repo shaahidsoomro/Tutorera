@@ -101,11 +101,11 @@ function RegisterForm() {
       }
 
       if (data.role === "tutor") {
-        router.push("/onboarding/tutor");
+        router.push(`/verify-email?email=${encodeURIComponent(data.email)}`);
       } else if (data.role === "parent") {
-        router.push("/dashboard");
+        router.push(`/verify-email?email=${encodeURIComponent(data.email)}`);
       } else {
-        router.push(needsGuardian ? "/guardian-consent-pending" : "/onboarding/student");
+        router.push(`/verify-email?email=${encodeURIComponent(data.email)}`);
       }
     } catch (err: unknown) {
       const error = err as { response?: { data?: { message?: string } } };

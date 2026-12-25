@@ -17,7 +17,6 @@ const REQUIRED_ENV_VARS: RequiredEnvVar[] = [
     { key: "PORT" },
     { key: "JWT_EXPIRES_IN" },
     { key: "CLIENT_URL" },
-    { key: "RESEND_API_KEY" },
     { key: "CLOUDINARY_CLOUD_NAME" },
     { key: "CLOUDINARY_API_KEY" },
     { key: "CLOUDINARY_API_SECRET" },
@@ -30,6 +29,10 @@ const REQUIRED_ENV_VARS: RequiredEnvVar[] = [
 
 export function validateEnv(options: { throwOnError?: boolean } = {}): void {
     const errors: string[] = [];
+    const emailProvider = (process.env.EMAIL_PROVIDER || "sendpulse").toLowerCase();
+    if (!["sendpulse", "resend"].includes(emailProvider)) errors.push("  - EMAIL_PROVIDER must be sendpulse or resend");
+    const emailKey = emailProvider === "sendpulse" ? "SENDPULSE_API_KEY" : "RESEND_API_KEY";
+    if (!process.env[emailKey]?.trim()) errors.push(`  - ${emailKey} is missing`);
     if (!["process", "external", "disabled"].includes(process.env.SCHEDULER_MODE || "process")) {
         errors.push("  - SCHEDULER_MODE must be process, external, or disabled");
     }
@@ -55,7 +58,8 @@ export function validateEnv(options: { throwOnError?: boolean } = {}): void {
 
     // Payment gateway configuration must fail closed in production.
     if (process.env.NODE_ENV === "production") {
-        const productionKeys = ["RAPID_GATEWAY_BASE_URL", "RAPID_GATEWAY_WEBHOOK_SECRET", "RESEND_WEBHOOK_SECRET"];
+        const productionKeys = ["RAPID_GATEWAY_BASE_URL", "RAPID_GATEWAY_WEBHOOK_SECRET"];
+        if (emailProvider === "resend") productionKeys.push("RESEND_WEBHOOK_SECRET");
         for (const key of productionKeys) {
             if (!process.env[key]?.trim()) errors.push(`  - ${key} is required in production`);
         }
