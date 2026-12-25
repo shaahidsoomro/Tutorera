@@ -10,6 +10,7 @@ import {
   escalateReviewItem as escalateServiceItem,
   getReviewHistory,
   syncReviewQueueForProfile,
+  EvidenceRequiredError,
 } from "../services/verification.service";
 import { hasPermission } from "../config/rbac";
 import { logAudit } from "../utils/logAudit";
@@ -79,11 +80,20 @@ export const approveReviewItem = async (req: AuthRequest, res: Response): Promis
     return;
   }
 
-  const profile = await approveComponent(req.params.id as string, {
-    id: req.user?._id?.toString() || "",
-    name: req.user?.name || "Admin",
-    role: "admin",
-  }, req.app.get("io"));
+  let profile;
+  try {
+    profile = await approveComponent(req.params.id as string, {
+      id: req.user?._id?.toString() || "",
+      name: req.user?.name || "Admin",
+      role: "admin",
+    }, req.app.get("io"), { overrideReason: req.body?.overrideReason });
+  } catch (err) {
+    if (err instanceof EvidenceRequiredError) {
+      res.status(err.statusCode).json({ success: false, message: err.message, missing: err.missing, requiresOverrideReason: true });
+      return;
+    }
+    throw err;
+  }
 
   res.status(200).json({ success: true, message: "Component approved", profile });
 };

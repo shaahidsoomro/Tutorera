@@ -34,10 +34,13 @@ export interface IBillingDisputeAppeal {
 }
 
 export interface IBillingDisputeFinanceTask {
-  type: "manual_refund" | "adjust_payout" | "payout_recovery" | "reverse_refund_request" | "payment_verification";
+  type: "manual_refund" | "refund_settlement" | "adjust_payout" | "payout_recovery" | "reverse_refund_request" | "payment_verification";
   status: "open" | "done";
   note: string;
   createdAt: Date;
+  /** Set when the task was closed by linking it to a tutor recovery created through the refund path. */
+  completedAt?: Date;
+  recoveryId?: Types.ObjectId;
 }
 
 export interface ISafetyCase extends Document {
@@ -97,6 +100,8 @@ export interface ISafetyCase extends Document {
   // Payout was already processing/paid when the dispute opened: an admin must decide on recovery.
   recoveryRequired: boolean;
   recoveryFlaggedAt?: Date;
+  // TutorRecovery created by the REFUND path (refund_request source) for this dispute's refund. Linked, never created here.
+  recoveryId?: Types.ObjectId;
   resolution?: IBillingDisputeResolution;
   previousResolutions: IBillingDisputeResolution[];
   appeals: IBillingDisputeAppeal[];
@@ -202,6 +207,7 @@ const safetyCaseSchema = new Schema<ISafetyCase>(
     },
     recoveryRequired: { type: Boolean, default: false },
     recoveryFlaggedAt: { type: Date },
+    recoveryId: { type: Schema.Types.ObjectId, ref: "TutorRecovery" },
     resolution: {
       type: new Schema({
         outcome: { type: String, enum: ["refund_full", "refund_partial", "release_to_tutor", "split"], required: true },
@@ -231,10 +237,12 @@ const safetyCaseSchema = new Schema<ISafetyCase>(
     },
     financeTasks: {
       type: [new Schema({
-        type: { type: String, enum: ["manual_refund", "adjust_payout", "payout_recovery", "reverse_refund_request", "payment_verification"], required: true },
+        type: { type: String, enum: ["manual_refund", "refund_settlement", "adjust_payout", "payout_recovery", "reverse_refund_request", "payment_verification"], required: true },
         status: { type: String, enum: ["open", "done"], default: "open" },
         note: { type: String, required: true },
         createdAt: { type: Date, default: Date.now },
+        completedAt: { type: Date },
+        recoveryId: { type: Schema.Types.ObjectId, ref: "TutorRecovery" },
       }, { _id: false })],
       default: [],
     },

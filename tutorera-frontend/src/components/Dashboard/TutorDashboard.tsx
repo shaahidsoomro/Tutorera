@@ -19,11 +19,13 @@ import { useRouter } from "next/navigation";
 import { useCallback,useEffect,useState } from "react";
 import AvailabilityManager from "./AvailabilityManager";
 import ProfileCompletenessCard from "./ProfileCompletenessCard";
+import ReverificationBanner from "./ReverificationBanner";
 import SessionPackagesEditor from "./SessionPackagesEditor";
 import CommissionCalculator from "./CommissionCalculator";
 import PlaceBidModal from "./PlaceBidModal";
 import RatingModal from "./RatingModal";
 import RescheduleModal from "./RescheduleModal";
+import TutorRecoveriesCard from "./TutorRecoveriesCard";
 import { addToCalendar } from "@/lib/addToCalendar";
 
 const C = UI_COLORS;
@@ -858,7 +860,11 @@ export default function TutorDashboard({ userName, userAvatar, userId }: Props) 
 
       <div className={s.content}>
         {/* MY TUTOR APPLICATION — live status from /tutor/application-status */}
+        <ReverificationBanner />
         <TutorApplicationStatusCard />
+
+        {/* Amounts owed (refund recoveries netted from payouts) */}
+        <TutorRecoveriesCard />
 
         {/* Stats */}
         <div className={s.stats}>

@@ -66,6 +66,16 @@ jest.mock("../models/GuaranteeClaim.model", () => ({
   },
 }));
 
+// Recovery netting has its own DB-backed suite (tutor-recovery.test.ts); here there are no receivables.
+jest.mock("../services/tutorRecovery.service", () => ({
+  __esModule: true,
+  RecoveryError: class RecoveryError extends Error { constructor(public statusCode: number, public code: string, m: string) { super(m); } },
+  applyRecoveryOffsets: jest.fn().mockResolvedValue({ offsets: [], total: 0 }),
+  reverseRecoveryOffsets: jest.fn().mockResolvedValue(0),
+  activatePendingRecoveries: jest.fn().mockResolvedValue(0),
+  cancelPendingRecoveries: jest.fn().mockResolvedValue([]),
+}));
+
 jest.mock("mongoose", () => {
   const actual = jest.requireActual("mongoose");
   return { ...actual, startSession: jest.fn() };

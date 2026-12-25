@@ -30,6 +30,7 @@ import { sendNotification } from "../utils/socket";
 import sendEmail from "../utils/sendEmail";
 import { newMatchedRequestEmail } from "../utils/emailTemplates";
 import logger from "../config/logger";
+import { isReverificationEnforced } from "../config/reverification";
 
 export interface MatchReason {
   text: string;
@@ -263,6 +264,8 @@ export class MatchingService {
     } else if (isHome) {
       query.teachingMode = { $in: ["in-person", "both"] };
       query.policeVerificationStatus = "approved";
+      // Opt-in (REVERIFICATION_ENFORCE=true): overdue re-verification excludes home tuition only.
+      if (isReverificationEnforced()) query["reverification.status"] = { $ne: "overdue" };
       if (request.countryCode) {
         query.countryCode = request.countryCode;
       }
@@ -282,6 +285,7 @@ export class MatchingService {
         teachingMode: { $in: ["in-person", "both"] },
         policeVerificationStatus: "approved",
       };
+      if (isReverificationEnforced()) homeSubQuery["reverification.status"] = { $ne: "overdue" };
       if (request.countryCode) homeSubQuery.countryCode = request.countryCode;
       if (request.location && request.location.coordinates && request.location.coordinates.length === 2) {
         homeSubQuery.location = {

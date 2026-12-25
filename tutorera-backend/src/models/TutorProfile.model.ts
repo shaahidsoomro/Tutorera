@@ -262,6 +262,23 @@ export interface ITutorProfile extends Document {
     experiencedTutorGrantedBy?: Types.ObjectId;
   };
 
+  /**
+   * Re-verification campaign state (audit T1). Additive and optional: a profile
+   * that has never been part of a campaign has no sub-document at all, which
+   * every reader treats as status "none". Setting it never changes marketplace
+   * visibility on its own; see services/tutorReverification.service.ts.
+   */
+  reverification?: {
+    status: "none" | "required" | "submitted" | "verified" | "overdue";
+    requiredAt?: Date;
+    dueAt?: Date;
+    reasons: string[];
+    submittedAt?: Date;
+    verifiedAt?: Date;
+    lastReminderAt?: Date;
+    remindersSent: number;
+  };
+
   // Stats
   averageRating: number;
   totalReviews: number;
@@ -497,6 +514,18 @@ const tutorProfileSchema = new Schema<ITutorProfile>(
     },
 
     // Stats
+    // Re-verification campaign (audit T1). Additive: no default sub-document is
+    // created for old profiles; readers treat a missing status as "none".
+    reverification: {
+      status: { type: String, enum: ["none", "required", "submitted", "verified", "overdue"], default: "none" },
+      requiredAt: { type: Date },
+      dueAt: { type: Date },
+      reasons: { type: [String], default: [] },
+      submittedAt: { type: Date },
+      verifiedAt: { type: Date },
+      lastReminderAt: { type: Date },
+      remindersSent: { type: Number, default: 0 },
+    },
     averageRating: { type: Number, default: 0 },
     totalReviews: { type: Number, default: 0 },
     averageResponseMinutes: { type: Number, default: 0 },
@@ -512,6 +541,7 @@ tutorProfileSchema.index({ countryCode: 1, cityId: 1, subjects: 1, isVerified: 1
 tutorProfileSchema.index({ countryCode: 1, cityId: 1, approvedSubjects: 1, isVerified: 1 });
 tutorProfileSchema.index({ onlineCountryReach: 1, isVerified: 1, averageRating: -1 });
 tutorProfileSchema.index({ verificationStatus: 1, onboardingComplete: 1, createdAt: -1 });
+tutorProfileSchema.index({ "reverification.status": 1, "reverification.dueAt": 1 });
 
 function policeIsRequired(profile: ITutorProfile): boolean {
   const inPerson = profile.teachingMode === "in-person" || profile.teachingMode === "both";

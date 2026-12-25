@@ -5,7 +5,8 @@ import s from "@/components/Tracking/tracking.module.css";
 import { useAuth } from "@/context/AuthContext";
 import api from "@/lib/axios";
 import { STATUS_COLORS, TEXT_COLORS } from "@/lib/brand";
-import { AuthenticatedTrackingPayload } from "@/types/tracking";
+import { AuthenticatedTrackingPayload, VerificationComponents } from "@/types/tracking";
+import type { TutorReverificationView } from "@/types/reverification";
 import { ArrowLeft,Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,6 +18,7 @@ export default function TutorResubmitDocsPage() {
   const [payload, setPayload] = useState<AuthenticatedTrackingPayload | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [documentNeeded, setDocumentNeeded] = useState<Array<keyof VerificationComponents>>([]);
 
   const fetchPayload = useCallback(async () => {
     setRefreshing(true);
@@ -24,6 +26,14 @@ export default function TutorResubmitDocsPage() {
       const res = await api.get("/tracking/application-status");
       setPayload(res.data.payload);
       setFetchError(null);
+      // Re-verification: components that read "approved" but have no document on file.
+      try {
+        const rv = (await api.get("/tutors/me/reverification")).data?.reverification as TutorReverificationView | undefined;
+        const byCode: Record<string, keyof VerificationComponents> = {
+          missing_identity_document: "cnic", missing_degree: "degree", missing_police_certificate: "police",
+        };
+        setDocumentNeeded((rv?.missing ?? []).map((m) => byCode[m.code]).filter(Boolean));
+      } catch { setDocumentNeeded([]); }
     } catch (err: any) {
       setFetchError(err?.response?.data?.message || "Unable to load your application status.");
     } finally {
@@ -112,7 +122,8 @@ export default function TutorResubmitDocsPage() {
         {payload?.verificationComponents && (
           <DocumentResubmitPanel
             components={payload.verificationComponents}
-            policeRequired={payload.homeTuitionRequired}
+            policeRequired={payload.homeTuitionRequired || documentNeeded.includes("police")}
+            documentNeeded={documentNeeded}
             onResubmitted={() => {
               // Re-fetch status after successful resubmission
               setTimeout(() => fetchPayload(), 1000);

@@ -58,8 +58,10 @@ jobs:
       - name: TypeScript build
         run: npm run build
 
+      # The suite (~150 files) no longer fits in one in-band Node heap (OOM, exit 134).
+      # test:ci runs files in 2 workers that are recycled above 1GB.
       - name: Unit and integration tests
-        run: npm test
+        run: npm run test:ci
 
       - name: Marketplace tests
         run: npm run test:marketplace

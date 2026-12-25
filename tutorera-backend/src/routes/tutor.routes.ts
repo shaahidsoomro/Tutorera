@@ -20,9 +20,11 @@ import {
   getMyAvailability,
 } from "../controllers/availability.controller";
 import { protect, authorize } from "../middlewares/auth.middleware";
+import { getMyReverification } from "../controllers/tutorReverification.controller";
 import { validate, tutorProfileSchema } from "../validators/tutor.validator";
 import { validate as validateAvailability, saveAvailabilitySchema } from "../validators/availability.validator";
 import { uploadVerification } from "../middlewares/upload.middleware";
+import { listMyRecoveries } from "../services/tutorRecovery.service";
 
 const router = Router();
 
@@ -30,6 +32,7 @@ const router = Router();
 // Availability (tutor)
 router.post("/availability", protect, authorize("tutor"), validateAvailability(saveAvailabilitySchema), saveAvailability);
 router.get("/availability/me", protect, authorize("tutor"), getMyAvailability);
+router.get("/me/reverification", protect, authorize("tutor"), getMyReverification);
 
 // Onboarding
 router.get("/eligible-subjects", protect, authorize("tutor"), listActiveDisciplineSubjectMaps);
@@ -45,6 +48,12 @@ router.post("/onboarding/step", protect, authorize("tutor"), uploadVerification.
 // Profile
 router.post("/profile", protect, authorize("tutor"), validate(tutorProfileSchema), createOrUpdateProfile);
 router.get("/profile/me", protect, authorize("tutor"), getMyProfile);
+// Read-only "amounts owed" for the signed-in tutor (refunds recovered from payouts). No student identities.
+router.get("/me/recoveries", protect, authorize("tutor"), async (req, res) => {
+  const tutorId = (req as unknown as { user?: { _id?: { toString(): string } } }).user?._id?.toString();
+  if (!tutorId) { res.status(401).json({ success: false, message: "Not authenticated" }); return; }
+  res.json({ success: true, ...(await listMyRecoveries(tutorId)) });
+});
 router.get("/profile/score", protect, authorize("tutor"), getProfileScore);
 router.patch("/profile/packages", protect, authorize("tutor"), saveSessionPackages);
 router.get("/school-offerings/me", protect, authorize("tutor"), getMySchoolOfferings);

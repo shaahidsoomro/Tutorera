@@ -115,6 +115,9 @@ export default function BillingDisputeDetailPage() {
   const pendingAppeals = (dispute.appeals ?? []).filter((a) => a.status === "pending");
   const slaOverdue = isOpen && isPastDue(dispute.slaDueAt);
   const openTasks = (dispute.financeTasks ?? []).filter((t) => t.status === "open");
+  // The recovery hook may not be live yet: fall back to the task-level link, and render nothing when neither exists.
+  const recoveryId = dispute.recoveryId || (dispute.financeTasks ?? []).find((t) => t.type === "payout_recovery" && t.recoveryId)?.recoveryId;
+  const hasRecoveryTask = (dispute.financeTasks ?? []).some((t) => t.type === "payout_recovery");
 
   const run = async (path: string, body: Record<string, unknown>, onError: (m: string) => void, success: string) => {
     setBusy(true);
@@ -194,6 +197,22 @@ export default function BillingDisputeDetailPage() {
         </div>
       </section>
 
+      {(recoveryId || hasRecoveryTask) && (
+        <section style={card} aria-label="Tutor payout recovery">
+          <h2 style={h2}>Tutor payout recovery</h2>
+          <p style={{ margin: 0, fontSize: "0.85rem", color: TEXT_COLORS.secondary }}>
+            {recoveryId
+              ? "The refund on this case is being recovered from the tutor's next payouts."
+              : "A payout recovery task exists for this case; the recovery record has not been linked yet."}
+          </p>
+          <p style={{ margin: "0.6rem 0 0" }}>
+            {recoveryId
+              ? <Link href={`/admin/tutor-recoveries?id=${recoveryId}`} style={{ color: C.accent, fontWeight: 700 }}>View linked recovery</Link>
+              : <Link href="/admin/tutor-recoveries" style={{ color: C.accent, fontWeight: 700 }}>Open tutor recoveries</Link>}
+          </p>
+        </section>
+      )}
+
       {(dispute.financeTasks?.length ?? 0) > 0 && (
         <section style={card} aria-label="Finance tasks">
           <h2 style={h2}>Finance tasks {openTasks.length > 0 && <span style={{ color: STATUS_COLORS.warning.color, fontWeight: 600 }}>({openTasks.length} open)</span>}</h2>
@@ -232,7 +251,7 @@ export default function BillingDisputeDetailPage() {
         <section style={card} aria-labelledby="resolve-title">
           <h2 id="resolve-title" style={h2}>Resolve dispute</h2>
           <OutcomeFields outcome={outcome} setOutcome={setOutcome} reason={reason} setReason={setReason} amount={amount} setAmount={setAmount} errors={resolveErrors} reasonLabel="Reason shown to both parties" />
-          <p style={{ margin: "8px 0 0", fontSize: "0.78rem", color: C.gray500 }}>No money moves automatically. Full refunds create an approved refund request; partial and split outcomes create a finance task and keep the payout held.{typeof cap === "number" ? ` Refund cap: ${formatMoney(cap, currency)}.` : ""}</p>
+          <p style={{ margin: "8px 0 0", fontSize: "0.78rem", color: C.gray500 }}>No money moves automatically. Full and partial refunds create an approved refund request (a partial refund also opens a settlement task): finance sends the transfer externally and a second admin verifies it, which is what writes the ledger and sets the booking to partially refunded/refunded. Choosing "Partial refund" executes that refund decision once; split outcomes only create a finance task. The payout stays held either way.{typeof cap === "number" ? ` Refund cap: ${formatMoney(cap, currency)}.` : ""}</p>
           <ApiError message={resolveApiError} />
           <div style={{ marginTop: 14 }}><button type="button" onClick={resolve} disabled={busy || !gateOpen} title={gateOpen ? undefined : "Both parties must respond or the deadline must pass"} style={{ ...btn, background: gateOpen ? C.accent : C.border, color: gateOpen ? "white" : C.gray500, cursor: gateOpen ? "pointer" : "not-allowed" }}>{busy ? "Saving…" : "Resolve dispute"}</button></div>
         </section>
@@ -243,6 +262,7 @@ export default function BillingDisputeDetailPage() {
           <h2 style={h2}>Resolution</h2>
           <p style={{ margin: 0, fontWeight: 800, color: STATUS_COLORS.success.color }}>{OUTCOME_LABELS[dispute.resolution.outcome]}</p>
           <p style={{ margin: "4px 0 0", fontSize: "0.85rem" }}>Refund {formatMoney(dispute.resolution.refundAmount, currency)} · Tutor {formatMoney(dispute.resolution.tutorAmount, currency)} · {formatDate(dispute.resolution.resolvedAt)}{dispute.resolution.refundExecution ? ` · refund handling: ${dispute.resolution.refundExecution.replace(/_/g, " ")}` : ""}</p>
+          {dispute.appealDeadlineAt && <p style={{ margin: "4px 0 0", fontSize: "0.8rem", color: C.gray500 }}>Parties can appeal until {formatDate(dispute.appealDeadlineAt)}; after that only an admin can reopen.</p>}
           <p style={{ margin: "6px 0 0", fontSize: "0.875rem", color: TEXT_COLORS.secondary }}>{dispute.resolution.reason}</p>
           {(dispute.previousResolutions?.length ?? 0) > 0 && <p style={{ margin: "8px 0 0", fontSize: "0.78rem", color: C.gray500 }}>Earlier decisions: {dispute.previousResolutions!.map((p) => OUTCOME_LABELS[p.outcome] ?? p.outcome).join(", ")}</p>}
         </section>

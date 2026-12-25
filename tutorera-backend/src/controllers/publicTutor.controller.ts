@@ -5,6 +5,7 @@ import Request from "../models/Request.model";
 import { computeAndStoreTutorResponseTime, formatResponseTime } from "../services/tutorStats.service";
 import { MatchingService } from "../services/matching.service";
 import { PUBLIC_TUTOR_ELIGIBILITY_FILTER } from "../utils/publicTutorEligibility";
+import { isReverificationEnforced } from "../config/reverification";
 
 function extractObjectId(value: string): string {
   return value.match(/[a-f\d]{24}/i)?.[0] || value;
@@ -80,7 +81,11 @@ export const getPublicTutors = async (req: AuthRequest, res: Response): Promise<
   if (andClauses.length) filter.$and = andClauses;
   if (city) filter.city = new RegExp(city as string, "i");
   if (teachingMode === "online") filter.teachingMode = { $in: ["online", "both"] };
-  else if (teachingMode === "in-person") filter.teachingMode = { $in: ["in-person", "both"] };
+  else if (teachingMode === "in-person") {
+    filter.teachingMode = { $in: ["in-person", "both"] };
+    // Opt-in (REVERIFICATION_ENFORCE=true): overdue re-verification excludes home tuition discovery only.
+    if (isReverificationEnforced()) filter["reverification.status"] = { $ne: "overdue" };
+  }
   else if (teachingMode) filter.teachingMode = teachingMode;
   if (currency) filter.currency = String(currency).toUpperCase();
   if (language) filter["languages.language"] = new RegExp(language as string, "i");
