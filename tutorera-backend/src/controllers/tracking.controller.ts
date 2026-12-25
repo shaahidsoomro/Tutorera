@@ -947,6 +947,10 @@ export const setPoliceNotRequired = async (req: AuthRequest, res: Response): Pro
     res.status(400).json({ success: false, message: "notRequired must be boolean" });
     return;
   }
+  if (notRequired && (!reason || !String(reason).trim())) {
+    res.status(400).json({ success: false, message: "A reason is required when waiving police verification." });
+    return;
+  }
   const { user, profile } = data;
   const actor = actorFromReq(req);
   if (notRequired) {

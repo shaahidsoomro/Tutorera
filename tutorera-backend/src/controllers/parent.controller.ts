@@ -94,12 +94,12 @@ export const addChildAccount = async (req: AuthRequest, res: Response): Promise<
     res.status(404).json({ success: false, message: "Student account not found." });
     return;
   }
-  // The legacy link flow verifies control of the STUDENT mailbox. That
-  // cannot grant supervisory access to an underage student's account; their
-  // separate parent mailbox must complete the adult-consent workflow.
+  // Do not reveal whether a student is a minor: return the same not-found
+  // response so parents cannot probe for under-18 accounts by email. The
+  // confirmation step re-checks isMinor and blocks the link for minors,
+  // routing them through verified guardian consent instead.
   if (student.isMinor) {
-    res.status(403).json({ success: false, code: "GUARDIAN_CONSENT_FLOW_REQUIRED",
-      message: "An underage student must be linked through verified guardian consent." });
+    res.status(404).json({ success: false, message: "Student account not found." });
     return;
   }
 

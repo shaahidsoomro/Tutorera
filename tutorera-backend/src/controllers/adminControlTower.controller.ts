@@ -10,6 +10,7 @@ import Booking from "../models/Booking.model";
 import TutorProfile from "../models/TutorProfile.model";
 import User from "../models/User.model";
 import SafetyCase from "../models/SafetyCase.model";
+import Counter from "../models/Counter.model";
 import AccountEnforcement from "../models/AccountEnforcement.model";
 import FeeConfig from "../models/FeeConfig.model";
 import MarketConfig from "../models/MarketConfig.model";
@@ -28,6 +29,7 @@ import ScheduledJobLease from "../models/ScheduledJobLease.model";
 import ScheduledJobRun from "../models/ScheduledJobRun.model";
 import { JOB_SCHEDULES } from "../config/scheduledJobs";
 import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
+import { sumMoney, roundMoney } from "../utils/money";
 
 // ─── 1. Control Tower Operational Pulse & Action Triage ───────────────────────
 
@@ -336,7 +338,8 @@ export const getFinanceReconciliation = async (req: AuthRequest, res: Response):
       .limit(limitNum)
       .lean(),
     PaymentLedger.aggregate([
-      { $group: { _id: "$status", count: { $sum: 1 }, grossAmount: { $sum: "$grossAmount" }, platformNet: { $sum: "$platformNet" }, tutorPayable: { $sum: "$tutorPayable" } } },
+      { $group: { _id: { status: "$status", currency: "$currency" }, count: { $sum: 1 }, grossAmount: { $sum: "$grossAmount" }, platformNet: { $sum: "$platformNet" }, tutorPayable: { $sum: "$tutorPayable" } } },
+      { $sort: { "_id.status": 1, "_id.currency": 1 } },
     ]),
     PaymentLedger.find()
       .populate("student", "name email")
@@ -367,10 +370,9 @@ export const getFinanceReconciliation = async (req: AuthRequest, res: Response):
       totalsByCurrency[currency] = { gmv: 0, tutorNet: 0, platformGross: 0 };
     }
     const t = totalsByCurrency[currency];
-    const gmv = b.studentTotal || b.subtotal || 0;
-    t.gmv += gmv;
-    t.tutorNet += b.tutorNet || 0;
-    t.platformGross += (b.studentFee || 0) + (b.tutorFee || b.platformFee || 0);
+    t.gmv = roundMoney(t.gmv + (b.studentTotal || b.subtotal || 0));
+    t.tutorNet = roundMoney(t.tutorNet + (b.tutorNet || 0));
+    t.platformGross = roundMoney(t.platformGross + (b.studentFee || 0) + (b.tutorFee || b.platformFee || 0));
   }
 
   res.json({
@@ -384,14 +386,17 @@ export const getFinanceReconciliation = async (req: AuthRequest, res: Response):
       netPlatformSettlement: null, // unavailable until actual gateway settlement fees are supplied
       gatewayFeeEstimateAvailable: false,
       ledger: ledgerStatusRows.reduce((acc, row) => {
-        acc[row._id || "unknown"] = {
+        const key = `${row._id?.status || "unknown"}:${row._id?.currency || "USD"}`;
+        acc[key] = {
+          status: row._id?.status || "unknown",
+          currency: row._id?.currency || "USD",
           count: row.count,
           grossAmount: row.grossAmount,
           platformNet: row.platformNet,
           tutorPayable: row.tutorPayable,
         };
         return acc;
-      }, {} as Record<string, { count: number; grossAmount: number; platformNet: number; tutorPayable: number }>),
+      }, {} as Record<string, { status: string; currency: string; count: number; grossAmount: number; platformNet: number; tutorPayable: number }>),
     },
     ledger: recentLedgerRows,
     bookings: bookings.map((b) => {
@@ -526,16 +531,42 @@ export const listSafetyCases = async (req: AuthRequest, res: Response): Promise<
 
 export const createSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
   const year = new Date().getFullYear();
-  let caseId = "";
-  let created = false;
+  const counter = await Counter.findOneAndUpdate(
+    { _id: `safety-case-${year}` },
+    { $inc: { seq: 1 } },
+    { upsert: true, new: true },
+  );
+  const caseId = `CASE-${year}-${String(counter.seq).padStart(4, "0")}`;
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const count = await SafetyCase.countDocuments({ caseId: new RegExp(`^CASE-${year}-`) });
-    caseId = `CASE-${year}-${String(count + 1).padStart(4, "0")}`;
-
-    try {
+  try {
+    await SafetyCase.create({
+      caseId,
+      reporter: req.user?._id,
+      reportedUser: req.body.reportedUserId,
+      booking: req.body.bookingId,
+      request: req.body.requestId,
+      category: req.body.category,
+      severity: req.body.severity || "medium",
+      evidence: req.body.evidence || [],
+      internalNotes: req.body.initialNote
+        ? [{ author: req.user?._id, text: req.body.initialNote, createdAt: new Date() }]
+        : [],
+    });
+  } catch (error: any) {
+    if (error.code === 11000) {
+      // Extremely rare: counter advanced but create collided. Retry once.
+      const next = await Counter.findOneAndUpdate(
+        { _id: `safety-case-${year}` },
+        { $inc: { seq: 1 } },
+        { new: true },
+      );
+      if (!next) {
+        res.status(500).json({ success: false, message: "Failed to create safety case. Please retry." });
+        return;
+      }
+      const retryId = `CASE-${year}-${String(next.seq).padStart(4, "0")}`;
       await SafetyCase.create({
-        caseId,
+        caseId: retryId,
         reporter: req.user?._id,
         reportedUser: req.body.reportedUserId,
         booking: req.body.bookingId,
@@ -547,17 +578,11 @@ export const createSafetyCase = async (req: AuthRequest, res: Response): Promise
           ? [{ author: req.user?._id, text: req.body.initialNote, createdAt: new Date() }]
           : [],
       });
-      created = true;
-      break;
-    } catch (error: any) {
-      if (error.code === 11000) continue;
-      throw error;
+      const newCase = await SafetyCase.findOne({ caseId: retryId });
+      res.status(201).json({ success: true, case: newCase });
+      return;
     }
-  }
-
-  if (!created) {
-    res.status(500).json({ success: false, message: "Failed to create safety case. Please retry." });
-    return;
+    throw error;
   }
 
   const newCase = await SafetyCase.findOne({ caseId });
@@ -627,6 +652,7 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
           const previousStatus = reportedUser.accountStatus || "active";
           reportedUser.isActive = false;
           reportedUser.accountStatus = actionTaken === "account_banned" ? "banned" : "suspended";
+          reportedUser.sessionInvalidBefore = new Date();
           await reportedUser.save({ session, validateBeforeSave: false });
 
           await AccountEnforcement.create([{
@@ -1374,14 +1400,14 @@ export const getStudent360 = async (req: AuthRequest, res: Response): Promise<vo
     Booking.find({ student: id }).populate("tutor", "name email").sort("-createdAt").lean(),
   ]);
 
-  const totalSpent = bookings
+  const totalSpent = sumMoney(bookings
     .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
-    .reduce((s, b) => s + (b.studentTotal || b.subtotal || 0), 0);
+    .map((b) => b.studentTotal || b.subtotal || 0));
   const spendByCurrency = bookings
     .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
     .reduce<Record<string, number>>((totals, booking: any) => {
       const currency = booking.currency || "USD";
-      totals[currency] = (totals[currency] || 0) + (booking.studentTotal || booking.subtotal || 0);
+      totals[currency] = roundMoney((totals[currency] || 0) + (booking.studentTotal || booking.subtotal || 0));
       return totals;
     }, {});
 

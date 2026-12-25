@@ -3,9 +3,12 @@ import { AuthRequest } from "../types";
 import User from "../models/User.model";
 import Referral from "../models/Referral.model";
 import ReferralConfig, { IReferralConfig, IReferralMilestone } from "../models/ReferralConfig.model";
+import Booking from "../models/Booking.model";
 import sendEmail from "../utils/sendEmail";
 import { formatCurrencyAmount, SUPPORTED_CURRENCIES } from "../config/countries";
 import crypto from "crypto";
+import { sumMoney } from "../utils/money";
+import { logAudit } from "../utils/logAudit";
 
 const DEFAULT_REFERRAL_CREDIT_AMOUNT = 200;
 const DEFAULT_REFERRED_DISCOUNT_AMOUNT = 200;
@@ -70,7 +73,7 @@ export const getMyReferral = async (req: AuthRequest, res: Response): Promise<vo
     .sort("-createdAt");
 
   const creditedReferrals = referrals.filter(r => r.status === "credited");
-  const totalEarned = creditedReferrals.reduce((sum, r) => sum + r.creditAmount, 0);
+  const totalEarned = sumMoney(creditedReferrals.map(r => r.creditAmount));
 
   const config = await getOrCreateConfig();
 
@@ -463,4 +466,72 @@ export const updateReferralConfigAdmin = async (req: AuthRequest, res: Response)
   config.updatedBy = req.user?._id;
   await config.save();
   res.status(200).json({ success: true, config });
+};
+
+// @desc    Redeem referral credit toward a booking
+// @route   POST /api/referral/redeem
+// @access  Private (student, parent)
+export const redeemReferralCredit = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { bookingId, amount } = req.body ?? {};
+
+  const user = await User.findById(req.user?._id);
+  if (!user) {
+    res.status(404).json({ success: false, message: "User not found." });
+    return;
+  }
+
+  const credit = Number(user.referralCredit || 0);
+  if (!credit || credit <= 0) {
+    res.status(400).json({ success: false, code: "NO_REFERRAL_CREDIT", message: "You have no referral credit balance." });
+    return;
+  }
+
+  const redeemAmount = Number(amount);
+  if (!redeemAmount || redeemAmount <= 0 || !Number.isFinite(redeemAmount)) {
+    res.status(400).json({ success: false, code: "INVALID_REDEEM_AMOUNT", message: "A valid redemption amount is required." });
+    return;
+  }
+  if (redeemAmount > credit) {
+    res.status(400).json({ success: false, code: "INSUFFICIENT_REFERRAL_CREDIT", message: `Only ${user.referralCreditCurrency || "USD"} ${credit.toLocaleString()} credit available.` });
+    return;
+  }
+
+  let booking = null;
+  if (bookingId) {
+    booking = await Booking.findById(bookingId);
+    if (!booking) {
+      res.status(404).json({ success: false, code: "BOOKING_NOT_FOUND", message: "Booking not found." });
+      return;
+    }
+    if (booking.student.toString() !== user._id.toString() && booking.parent?.toString() !== user._id.toString()) {
+      res.status(403).json({ success: false, code: "NOT_BOOKING_OWNER", message: "You can only redeem credit against your own bookings." });
+      return;
+    }
+    if (booking.paymentStatus === "confirmed") {
+      res.status(409).json({ success: false, code: "BOOKING_ALREADY_PAID", message: "This booking is already paid." });
+      return;
+    }
+  }
+
+  const currency = user.referralCreditCurrency || "USD";
+  user.referralCredit = credit - redeemAmount;
+  await user.save();
+
+  await logAudit({
+    action: "referral_credit_redeemed",
+    actor: user.name || "User",
+    actorId: user._id.toString(),
+    entity: "User",
+    targetId: user._id.toString(),
+    metadata: { amount: redeemAmount, currency, bookingId: bookingId || null, remainingCredit: user.referralCredit },
+  }).catch((err) => console.error("Referral credit audit log failed", err));
+
+  res.status(200).json({
+    success: true,
+    message: `Redeemed ${currency} ${redeemAmount.toLocaleString()} referral credit.`,
+    redeemedAmount: redeemAmount,
+    currency,
+    remainingCredit: user.referralCredit,
+    booking: booking ? { id: booking._id, studentTotal: booking.studentTotal } : null,
+  });
 };

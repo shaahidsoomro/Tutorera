@@ -13,6 +13,7 @@ import logger from "../config/logger";
 import TutorRecovery from "../models/TutorRecovery.model";
 import { RecoveryError, cancelUnsettledRecovery, createTutorRecovery, notifyTutorRecoveryCreated } from "../services/tutorRecovery.service";
 import { refundedSoFar, linkRefundRecoveryToDispute } from "../services/billingDispute.service";
+import { rapidPayProvider } from "../services/rapidPayProvider.service";
 
 const REASON_LABELS: Record<string, string> = {
   tutor_cancelled: "Tutor Cancelled",
@@ -482,4 +483,95 @@ export const verifyExternalRefundTransfer = async (req: AuthRequest, res: Respon
     } catch (err) { console.error("Unable to email refund reconciliation confirmation", err); }
   }
   res.json({ success: true, message: "Externally executed full refund independently reconciled.", refundRequest: settled });
+};
+
+// @desc    Execute a refund via the payment gateway (RapidPay)
+// @route   POST /api/admin/refund-requests/:id/gateway-refund
+// @access  Private (admin, payment.refund)
+export const refundViaGateway = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (!req.user?._id) {
+    res.status(403).json({ success: false, code: "INITIATOR_ID_REQUIRED" });
+    return;
+  }
+  const { amount, description } = req.body ?? {};
+
+  const refund = await RefundRequest.findOne({ _id: req.params.id, status: "approved" });
+  if (!refund) {
+    res.status(409).json({ success: false, code: "REFUND_NOT_APPROVED", message: "Refund is not approved or has already been processed." });
+    return;
+  }
+
+  const booking = await Booking.findById(refund.booking);
+  if (!booking) {
+    res.status(404).json({ success: false, code: "BOOKING_NOT_FOUND", message: "Original booking not found." });
+    return;
+  }
+
+  const refundAmount = amount ?? refund.amount;
+  if (!refundAmount || refundAmount <= 0 || refundAmount > refund.amount + 0.01) {
+    res.status(400).json({ success: false, code: "INVALID_REFUND_AMOUNT", message: "Refund amount must be positive and not exceed the approved amount." });
+    return;
+  }
+
+  const currency = booking.currency || "PKR";
+
+  let gatewayResult;
+  try {
+    gatewayResult = await rapidPayProvider.refund({
+      amount: refundAmount,
+      currency,
+      reference: `REFUND-${refund._id}`,
+      description: description || `Refund for booking ${booking._id} — ${refund.reason}`,
+    });
+  } catch (err: any) {
+    await logAudit({
+      action: "gateway_refund_failed",
+      actor: req.user?.name || "Admin",
+      actorId: req.user?._id?.toString(),
+      entity: "RefundRequest",
+      targetId: refund._id.toString(),
+      metadata: { amount: refundAmount, currency, error: err?.message || String(err) },
+    });
+    res.status(err?.statusCode || 502).json({ success: false, code: "GATEWAY_REFUND_FAILED", message: err?.message || "Gateway refund failed." });
+    return;
+  }
+
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      refund.status = "processed";
+      refund.processedAt = new Date();
+      refund.settlementReference = gatewayResult.transactionId;
+      refund.settlementMethod = "gateway_api";
+      refund.settlementInitiatedBy = req.user?._id;
+      await refund.save({ session, validateBeforeSave: false });
+
+      await PaymentLedger.findOneAndUpdate(
+        { provider: "gateway_refund", providerEventId: `gateway-refund-${refund._id}` },
+        { $setOnInsert: {
+          provider: "gateway_refund", providerEventId: `gateway-refund-${refund._id}`,
+          providerTransactionId: gatewayResult.transactionId, eventType: "payment.refunded", status: "refunded",
+          booking: booking._id, student: booking.student, tutor: booking.tutor,
+          currency: gatewayResult.currency, grossAmount: booking.studentTotal,
+          studentPayment: 0, studentFee: 0, tutorFee: 0, tax: 0, gatewayFee: 0,
+          refundAmount: gatewayResult.amount, tutorPayable: 0, platformNet: 0, settlementStatus: "settled",
+          metadata: { verificationMode: "gateway_api_execution", initiatedBy: req.user?._id?.toString(),
+            settlementMethod: "gateway_api", gatewayTransactionId: gatewayResult.transactionId } },
+        }, { upsert: true, new: true, session }
+      );
+
+      await logAudit({
+        action: "gateway_refund_executed",
+        actor: req.user?.name || "Admin",
+        actorId: req.user?._id?.toString(),
+        entity: "RefundRequest",
+        targetId: refund._id.toString(),
+        metadata: { amount: gatewayResult.amount, currency: gatewayResult.currency, gatewayTransactionId: gatewayResult.transactionId, reference: gatewayResult.reference },
+      }, session);
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  res.json({ success: true, message: "Refund executed via payment gateway.", refundRequest: refund, gateway: gatewayResult });
 };

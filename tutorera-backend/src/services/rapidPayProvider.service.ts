@@ -1,5 +1,5 @@
 import { httpError } from "../utils/httpError";
-import { createTransaction } from "../utils/rapidGateway";
+import { createTransaction, refundTransaction } from "../utils/rapidGateway";
 
 // Phone/CNIC normalizers — PK-specific customer data utils reused by
 // offer and request controllers regardless of which gateway is active.
@@ -53,6 +53,13 @@ export interface RapidPayCheckoutParams {
 
 export interface RapidPayCheckoutResult {
   checkoutUrl: string;      // hosted checkout page — redirect customer here
+}
+
+export interface RapidPayRefundResult {
+  transactionId: string;    // gateway refund transaction id
+  amount: number;
+  currency: string;
+  reference: string;
 }
 
 export function assertRapidPayRuntimeConfiguration(): void {
@@ -113,5 +120,28 @@ export const rapidPayProvider = {
     });
 
     return { checkoutUrl };
+  },
+
+  async refund(params: {
+    amount: number;
+    currency: string;
+    reference: string;
+    description?: string;
+  }): Promise<RapidPayRefundResult> {
+    assertRapidPayCheckoutCapability(undefined, params.currency);
+
+    const transactionId = await refundTransaction({
+      amount: params.amount,
+      currency: params.currency,
+      reference: params.reference,
+      description: params.description || `TUTORERA refund ${params.reference}`,
+    });
+
+    return {
+      transactionId,
+      amount: params.amount,
+      currency: params.currency.toUpperCase(),
+      reference: params.reference,
+    };
   },
 };

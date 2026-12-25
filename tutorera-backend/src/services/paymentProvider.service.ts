@@ -6,6 +6,7 @@ import { assertRapidPayCheckoutCapability, assertRapidPayRuntimeConfiguration, n
 import Booking from "../models/Booking.model";
 import Bid from "../models/Bid.model";
 import type { MarketplaceFeeQuote } from "./pricing.service";
+import { roundMoney } from "../utils/money";
 import { verifyWebhookSignature } from "../utils/rapidGateway";
 import { rapidPayProvider, RapidPayCheckoutParams, RapidPayCheckoutResult } from "./rapidPayProvider.service";
 
@@ -171,7 +172,7 @@ export async function recordPaymentLedger(args: {
   }
   // Backwards compatibility for old transactions without an archived quote.
   const resolvedFees = fees || calculateMarketplaceFees(args.amount);
-  const platformNet = resolvedFees.studentFee + resolvedFees.tutorFee;
+  const platformNet = roundMoney(resolvedFees.studentFee + resolvedFees.tutorFee);
   const settlementStatus: "expected" | "unsettled" = args.status === "succeeded" ? "expected" : "unsettled";
   // Legacy compound unique index includes the always-present provider field;
   // missing providerEventId was indexed as null and blocked second checkouts.

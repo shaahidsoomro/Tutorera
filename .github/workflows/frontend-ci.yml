@@ -7,10 +7,12 @@ on:
       - "tutorera-frontend/**"
       - ".github/workflows/frontend-ci.yml"
   push:
-    branches: [main, chore/unified-tutorera-backend]
+    branches: [main]
     paths:
       - "tutorera-frontend/**"
       - ".github/workflows/frontend-ci.yml"
+  schedule:
+    - cron: "0 2 * * *"
 
 permissions:
   contents: read

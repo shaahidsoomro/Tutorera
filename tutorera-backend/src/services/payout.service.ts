@@ -143,7 +143,7 @@ export async function createPayoutRequests(): Promise<PayoutCreationResult> {
       const existing = groups.get(key);
       if (existing) {
         existing.bookingIds.push(booking._id);
-        existing.total += booking.tutorPayout;
+        existing.total = roundMoney(existing.total + booking.tutorPayout);
       } else {
         groups.set(key, {
           tutorId: booking.tutor,

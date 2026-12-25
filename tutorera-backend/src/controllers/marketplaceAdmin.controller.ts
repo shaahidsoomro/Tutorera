@@ -5,6 +5,7 @@ import Bid from "../models/Bid.model";
 import Booking from "../models/Booking.model";
 import OfferNegotiation from "../models/OfferNegotiation.model";
 import StudentTutorRelationship from "../models/StudentTutorRelationship.model";
+import { sumMoney, roundMoney } from "../utils/money";
 
 export const getMarketplaceAnalytics = async (_req: AuthRequest, res: Response): Promise<void> => {
   const now = new Date();
@@ -90,8 +91,8 @@ export const getMarketplaceAnalytics = async (_req: AuthRequest, res: Response):
   };
   for (const b of bookings) {
     const bucket = bucketFor(b.currency);
-    bucket.marketplaceGMV += b.studentTotal || b.subtotal || b.amount || 0;
-    bucket.platformRevenue += b.tutorFee || b.platformFee || 0;
+    bucket.marketplaceGMV = roundMoney(bucket.marketplaceGMV + (b.studentTotal || b.subtotal || b.amount || 0));
+    bucket.platformRevenue = roundMoney(bucket.platformRevenue + (b.tutorFee || b.platformFee || 0));
     bucket.bookingsCount += 1;
   }
   for (const o of acceptedRows) {

@@ -8,6 +8,7 @@ import { PassThrough } from "stream";
 import { COLORS } from "../utils/emailBrand";
 import crypto from "crypto";
 import PayoutReport from "../models/PayoutReport.model";
+import { sumMoney, roundMoney } from "../utils/money";
 
 export async function getPayoutReportById(reportId: string): Promise<PayoutReportData | null> {
   const report = await PayoutReport.findOne({ reportId, expiresAt: { $gt: new Date() } }).lean();
@@ -178,11 +179,11 @@ export async function generateTutorPayoutReport(
 }
 
 export async function calculatePayoutData(bookings: IBooking[]) {
-  const grossAmount = bookings.reduce((sum, booking) => sum + (booking.subtotal ?? booking.amount ?? 0), 0);
-  const platformFee = bookings.reduce((sum, booking) => sum + (booking.tutorFee ?? 0), 0);
-  const taxOnFee = bookings.reduce((sum, booking) => sum + (booking.tax ?? 0), 0);
-  const totalDeduction = platformFee + taxOnFee;
-  const netPayout = bookings.reduce((sum, booking) => sum + (booking.tutorNet ?? booking.tutorPayout ?? 0), 0);
+  const grossAmount = sumMoney(bookings.map(booking => booking.subtotal ?? booking.amount ?? 0));
+  const platformFee = sumMoney(bookings.map(booking => booking.tutorFee ?? 0));
+  const taxOnFee = sumMoney(bookings.map(booking => booking.tax ?? 0));
+  const totalDeduction = roundMoney(platformFee + taxOnFee);
+  const netPayout = sumMoney(bookings.map(booking => booking.tutorNet ?? booking.tutorPayout ?? 0));
 
   const sessionsCompleted = bookings.length;
   const hoursTaught = bookings.reduce((sum, booking) => {

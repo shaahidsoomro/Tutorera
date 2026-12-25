@@ -10,6 +10,7 @@ import { sendNotification } from "../utils/socket";
 import logger from "../config/logger";
 import StudentTutorRelationship from "../models/StudentTutorRelationship.model";
 import { generateTutorPayoutReport, resolvePayoutReportPeriod } from "../services/payoutReport.service";
+import { sumMoney, roundMoney } from "../utils/money";
 
 // @desc    Get my earnings (tutor) or progress (student)
 // @route   GET /api/earnings
@@ -34,13 +35,13 @@ export const getMyEarnings = async (req: AuthRequest, res: Response): Promise<vo
       .populate("request", "subject level")
       .sort("-createdAt");
 
-    const totalEarnings = completedBookings.reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
+    const totalEarnings = sumMoney(completedBookings.map(b => b.tutorPayout || 0));
     const sessionsCount = completedBookings.length;
     const hoursTaught   = sessionsCount; // 1 hr per session
 
     // ── On-hold payments: completed + payment confirmed, but not yet paid out ──
     const onHoldBookings = completedBookings.filter(b => b.payoutStatus === "pending");
-    const onHoldAmount = onHoldBookings.reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
+    const onHoldAmount = sumMoney(onHoldBookings.map(b => b.tutorPayout || 0));
     const onHoldCount = onHoldBookings.length;
 
     // Subjects taught breakdown
@@ -66,7 +67,7 @@ export const getMyEarnings = async (req: AuthRequest, res: Response): Promise<vo
       });
       monthlyData.push({
         month:    monthStart.toLocaleDateString("en-PK", { month: "short", year: "2-digit" }),
-        earnings: monthBkgs.reduce((sum, b) => sum + (b.tutorPayout || 0), 0),
+        earnings: sumMoney(monthBkgs.map(b => b.tutorPayout || 0)),
         sessions: monthBkgs.length,
       });
     }
@@ -125,7 +126,7 @@ export const getMyEarnings = async (req: AuthRequest, res: Response): Promise<vo
 
   const sessionsCount = completedBookings.length;
   const hoursLearned  = sessionsCount; // 1 hr per session
-  const totalSpent    = completedBookings.reduce((sum, b) => sum + (b.amount || 0), 0);
+  const totalSpent    = sumMoney(completedBookings.map(b => b.amount || 0));
 
   // Subjects learned
   const subjectMap: Record<string, number> = {};
@@ -162,7 +163,7 @@ export const getMyEarnings = async (req: AuthRequest, res: Response): Promise<vo
     monthlyData.push({
       month:    monthStart.toLocaleDateString("en-PK", { month: "short", year: "2-digit" }),
       sessions: monthBkgs.length,
-      spent:    monthBkgs.reduce((sum, b) => sum + (b.amount || 0), 0),
+      spent:    sumMoney(monthBkgs.map(b => b.amount || 0)),
     });
   }
 
@@ -355,16 +356,16 @@ export const getMyPayouts = async (req: AuthRequest, res: Response): Promise<voi
   for (const row of summaryRows) {
     const currency = row.currency || "PKR";
     const entry = byCurrency.get(currency) ?? { currency, totalPayoutAmount: 0, pendingAmount: 0, paidAmount: 0 };
-    entry.totalPayoutAmount += row.tutorPayout || 0;
-    if (OPEN_PAYOUT_STATES.includes(row.payoutStatus)) entry.pendingAmount += row.tutorPayout || 0;
-    if (row.payoutStatus === "paid") entry.paidAmount += row.tutorPayout || 0;
+    entry.totalPayoutAmount = roundMoney(entry.totalPayoutAmount + (row.tutorPayout || 0));
+    if (OPEN_PAYOUT_STATES.includes(row.payoutStatus)) entry.pendingAmount = roundMoney(entry.pendingAmount + (row.tutorPayout || 0));
+    if (row.payoutStatus === "paid") entry.paidAmount = roundMoney(entry.paidAmount + (row.tutorPayout || 0));
     byCurrency.set(currency, entry);
   }
   const currencyTotals = Array.from(byCurrency.values()).sort((a, b) => a.currency.localeCompare(b.currency));
 
-  const totalPayoutAmount = summaryRows.reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
-  const pendingAmount = summaryRows.filter(b => ["pending", "approved", "processing", "held"].includes(b.payoutStatus)).reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
-  const paidAmount = summaryRows.filter(b => b.payoutStatus === "paid").reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
+  const totalPayoutAmount = sumMoney(summaryRows.map(b => b.tutorPayout || 0));
+  const pendingAmount = sumMoney(summaryRows.filter(b => ["pending", "approved", "processing", "held"].includes(b.payoutStatus)).map(b => b.tutorPayout || 0));
+  const paidAmount = sumMoney(summaryRows.filter(b => b.payoutStatus === "paid").map(b => b.tutorPayout || 0));
 
   res.status(200).json({
     success: true,

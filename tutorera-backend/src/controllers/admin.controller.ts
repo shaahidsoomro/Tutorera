@@ -17,6 +17,7 @@ import { sendNotification } from "../utils/socket";
 import { GST_PERCENT, PLATFORM_FEE_PERCENT } from "../config/constants";
 import { hasPermission } from "../config/rbac";
 import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
+import { sumMoney, roundMoney } from "../utils/money";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import Request from "../models/Request.model";
@@ -1268,8 +1269,8 @@ export const getPayouts = async (req: AuthRequest, res: Response): Promise<void>
   const pendingOnes  = allConfirmed.filter(b => b.payoutStatus !== "paid");
   const paidOnes     = allConfirmed.filter(b => b.payoutStatus === "paid");
 
-  const totalPendingAmount = pendingOnes.reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
-  const totalPaidAmount    = paidOnes.reduce((sum, b) => sum + (b.tutorPayout || 0), 0);
+  const totalPendingAmount = sumMoney(pendingOnes.map(b => b.tutorPayout || 0));
+  const totalPaidAmount    = sumMoney(paidOnes.map(b => b.tutorPayout || 0));
 
   res.status(200).json({
     success: true,
@@ -1354,11 +1355,14 @@ export const getAnalytics = async (req: AuthRequest, res: Response): Promise<voi
   };
   for (const group of monthFinancialGroups) {
     const entry = bucket(group._id, group.records); if (!entry) continue;
-    entry.revenueThisMonth += group.revenue; entry.platformFeeThisMonth += group.fee; entry.missingAmounts += group.missingAmounts;
+    entry.revenueThisMonth = roundMoney(entry.revenueThisMonth + group.revenue);
+    entry.platformFeeThisMonth = roundMoney(entry.platformFeeThisMonth + group.fee);
+    entry.missingAmounts = roundMoney(entry.missingAmounts + group.missingAmounts);
   }
   for (const group of pendingPayoutGroups) {
     const entry = bucket(group._id, group.records); if (!entry) continue;
-    entry.pendingPayouts += group.total; entry.missingAmounts += group.missingAmounts;
+    entry.pendingPayouts = roundMoney(entry.pendingPayouts + group.total);
+    entry.missingAmounts = roundMoney(entry.missingAmounts + group.missingAmounts);
   }
 
   // ── Plan breakdown ──
@@ -1646,10 +1650,10 @@ export const generateReport = async (req: AuthRequest, res: Response): Promise<v
   // Pending/failed/cancelled payment attempts are not revenue. Admin fee changes
   // must not silently rewrite the amounts charged in historical bookings.
   const paidBookings = bookings.filter(b => b.paymentStatus === "confirmed");
-  const totalRevenue = paidBookings.reduce((sum, b) => sum + (b.subtotal || 0), 0);
-  const platformFeeTotal = paidBookings.reduce((sum, b) => sum + (b.studentFee || 0) + (b.tutorFee || 0), 0);
-  const gstTotal = paidBookings.reduce((sum, b) => sum + (b.tax || 0), 0);
-  const tutorPayoutTotal = paidBookings.reduce((sum, b) => sum + (b.tutorNet || 0), 0);
+  const totalRevenue = sumMoney(paidBookings.map(b => b.subtotal || 0));
+  const platformFeeTotal = sumMoney(paidBookings.map(b => (b.studentFee || 0) + (b.tutorFee || 0)));
+  const gstTotal = sumMoney(paidBookings.map(b => b.tax || 0));
+  const tutorPayoutTotal = sumMoney(paidBookings.map(b => b.tutorNet || 0));
 
   const bookingsByStatus = {
     upcoming:  bookings.filter(b => b.status === "upcoming").length,
@@ -1675,7 +1679,7 @@ export const generateReport = async (req: AuthRequest, res: Response): Promise<v
       tutorMap[tid] = { name: tutor.name, email: tutor.email, bookings: 0, earnings: 0, avgRating: 0, totalReviews: 0 };
     }
     tutorMap[tid].bookings++;
-    tutorMap[tid].earnings += b.paymentStatus === "confirmed" ? (b.tutorNet || 0) : 0;
+    tutorMap[tid].earnings = roundMoney(tutorMap[tid].earnings + (b.paymentStatus === "confirmed" ? (b.tutorNet || 0) : 0));
   }
 
   // Add ratings from TutorProfile

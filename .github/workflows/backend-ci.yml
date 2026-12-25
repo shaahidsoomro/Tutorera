@@ -7,7 +7,7 @@ on:
       - "tutorera-backend/**"
       - ".github/workflows/backend-ci.yml"
   push:
-    branches: [main, chore/unified-tutorera-backend]
+    branches: [main]
     paths:
       - "tutorera-backend/**"
       - ".github/workflows/backend-ci.yml"

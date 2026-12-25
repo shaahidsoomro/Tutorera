@@ -6,12 +6,12 @@ import Booking from "../models/Booking.model";
 import Bid from "../models/Bid.model";
 import Request from "../models/Request.model";
 import User from "../models/User.model";
+import { sumMoney, roundMoney } from "../utils/money";
 
 export class ParentBookingPolicyError extends Error {
   constructor(public code: string, message: string, public statusCode = 409) { super(message); }
 }
 
-const round = (value: number) => Math.round(value * 100) / 100;
 const currentMonth = (now: Date) => ({
   start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
   end: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)),
@@ -28,7 +28,7 @@ export async function assertParentBookingPolicy(args: {
   bookingId?: Types.ObjectId | string;
 }): Promise<void> {
   const { student, bid, request, queueApprovals = false, session } = args;
-  const amount = round(args.amount);
+  const amount = roundMoney(args.amount);
   const currency = args.currency.toUpperCase();
   if (!Number.isFinite(amount) || amount <= 0 || !/^[A-Z]{3}$/.test(currency)) {
     throw new ParentBookingPolicyError("INVALID_PAYMENT_AMOUNT", "A valid offer total and payment currency are required.", 422);
@@ -86,7 +86,7 @@ export async function assertParentBookingPolicy(args: {
       if (confirmed.some(row => (row.currency || "PKR").toUpperCase() !== currency)) {
         throw new ParentBookingPolicyError("PARENT_LIMIT_CURRENCY_MISMATCH", "Guardian spending records span multiple currencies. Finance must reconcile before another payment.");
       }
-      const paid = confirmed.reduce((sum, row) => sum + (row.studentTotal || 0), 0);
+      const paid = sumMoney(confirmed.map(row => row.studentTotal || 0));
       const childRequests = await Request.find({ student: { $in: childIds } }).select("_id").session(session || null).lean();
       const pending = childRequests.length
         ? await Bid.find({
@@ -100,8 +100,8 @@ export async function assertParentBookingPolicy(args: {
       if (pending.some(row => (row.currency || "PKR").toUpperCase() !== currency)) {
         throw new ParentBookingPolicyError("PARENT_LIMIT_CURRENCY_MISMATCH", "Pending sibling bookings use another currency.");
       }
-      const reserved = pending.reduce((sum, row) => sum + (row.feeQuote?.studentTotal || row.amount), 0);
-      if (round(paid + reserved + amount) > limit) {
+      const reserved = sumMoney(pending.map(row => row.feeQuote?.studentTotal || row.amount || 0));
+      if (roundMoney(paid + reserved + amount) > limit) {
         throw new ParentBookingPolicyError("PARENT_SPENDING_LIMIT_EXCEEDED", `This booking exceeds the guardian's monthly spending limit of ${currency} ${limit.toLocaleString()}.`);
       }
     }

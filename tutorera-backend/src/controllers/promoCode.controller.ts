@@ -4,6 +4,7 @@ import { AuthRequest } from "../types";
 import PromoCode from "../models/PromoCode.model";
 import PromoCodeRedemption from "../models/PromoCodeRedemption.model";
 import Booking from "../models/Booking.model";
+import { sumMoney } from "../utils/money";
 
 function computeDiscount(promo: { discountType: "percentage" | "fixed"; discountValue: number; maxDiscountAmount?: number }, amount: number): number {
   let discount = promo.discountType === "percentage" ? (amount * promo.discountValue) / 100 : promo.discountValue;
@@ -148,7 +149,7 @@ export const listAllRedemptions = async (_req: AuthRequest, res: Response): Prom
     .populate("booking", "amount schedule createdAt")
     .sort("-createdAt");
 
-  const totalDiscountIssued = redemptions.reduce((sum, r) => sum + r.discountAmount, 0);
+  const totalDiscountIssued = sumMoney(redemptions.map(r => r.discountAmount));
   res.status(200).json({ success: true, total: redemptions.length, totalDiscountIssued, redemptions });
 };
 

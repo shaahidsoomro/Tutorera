@@ -79,10 +79,9 @@ export async function autoApproveEligibleSubjects(profileId: string, actor: { id
   if (levels.length === 0) return { approved, skipped };
 
   for (const entry of profile.subjectEligibility || []) {
-    // The stored eligibilityType is only a hint captured when the subject was
-    // requested (often before any discipline existed); approveSubjectEligibility
-    // re-resolves it against the current qualifications and rules.
-    if (entry.status !== "pending") continue;
+    // Conditional subjects require explicit manual review with an
+    // evidence-based rationale — never auto-approve with a canned reason.
+    if (entry.status !== "pending" || entry.eligibilityType === "conditional") continue;
     try {
       await commitSubjectDecision({ profileId, subject: entry.subject, action: "approve", levels,
         reason: AUTO_APPROVAL_REASON, expectedToken: subjectDecisionToken(profile, entry.subject), actor });
