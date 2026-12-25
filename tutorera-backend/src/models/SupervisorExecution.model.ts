@@ -58,6 +58,7 @@ export interface ISupervisorExecution extends Document {
   validator?: unknown;
   citations?: unknown;
   answer?: string;
+  anomalies?: unknown;
   feedback?: ISupervisorFeedback;
   createdAt: Date;
 }
@@ -130,6 +131,7 @@ const schema = new Schema<ISupervisorExecution>(
     validator: { type: Schema.Types.Mixed },
     citations: { type: Schema.Types.Mixed, default: [] },
     answer: { type: String },
+    anomalies: { type: Schema.Types.Mixed, default: [] },
     feedback: { type: feedbackSchema, default: undefined },
   },
   { timestamps: { createdAt: true, updatedAt: false } }

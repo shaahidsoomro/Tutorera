@@ -95,6 +95,8 @@ export const executeAgentQuery = async (req: AuthRequest, res: Response): Promis
     confidence: result.confidence,
     validator: result.validator,
     citations: result.citations,
+    answer: result.answer,
+    anomalies: result.anomalies,
   } as any);
 
   await logAudit({
