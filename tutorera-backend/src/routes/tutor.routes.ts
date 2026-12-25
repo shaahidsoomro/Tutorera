@@ -23,7 +23,7 @@ import { protect, authorize } from "../middlewares/auth.middleware";
 import { getMyReverification } from "../controllers/tutorReverification.controller";
 import { validate, tutorProfileSchema } from "../validators/tutor.validator";
 import { validate as validateAvailability, saveAvailabilitySchema } from "../validators/availability.validator";
-import { uploadVerification } from "../middlewares/upload.middleware";
+import { uploadVerification, enforceFieldSizeLimits } from "../middlewares/upload.middleware";
 import { listMyRecoveries } from "../services/tutorRecovery.service";
 
 const router = Router();
@@ -43,7 +43,7 @@ router.post("/onboarding/step", protect, authorize("tutor"), uploadVerification.
   { name: "cnicFront", maxCount: 1 },
   { name: "cnicBack", maxCount: 1 },
   { name: "policeCertificate", maxCount: 1 },
-]), saveOnboardingStep);
+]), enforceFieldSizeLimits, saveOnboardingStep);
 
 // Profile
 router.post("/profile", protect, authorize("tutor"), validate(tutorProfileSchema), createOrUpdateProfile);
@@ -66,4 +66,4 @@ router.get("/", getPublicTutors);
 router.get("/:tutorUserId/availability", getTutorAvailability);
 router.get("/:id", getPublicTutorById);
 
-export default router;
+export default router;
