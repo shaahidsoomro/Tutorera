@@ -12,6 +12,7 @@
 import mongoose, { Types } from "mongoose";
 import Booking from "../models/Booking.model";
 import RefundRequest from "../models/RefundRequest.model";
+import SafetyCase from "../models/SafetyCase.model";
 import { hasRecoveryForBookingAmount } from "./tutorRecovery.service";
 
 export type SafetyRefundTask = { type: "manual_refund" | "refund_settlement" | "payment_verification"; status: "open"; note: string; createdAt: Date };
@@ -19,6 +20,22 @@ export interface SafetyRefundDecision {
   execution: "refund_request_created" | "existing_refund_request" | "admin_task";
   refundRequest?: Types.ObjectId;
   tasks: SafetyRefundTask[];
+}
+
+/**
+ * Called from the verified-settlement step of the refund workflow. When the refund was created by a
+ * safety-case decision, moves the case from refund_pending_settlement to refund_processed (legacy value
+ * meaning "settled") and closes its refund_settlement task. Idempotent; never touches money fields.
+ */
+export async function markSafetyCaseRefundSettled(refund: { sourceKey?: string }, session?: mongoose.ClientSession): Promise<boolean> {
+  const m = /^safety_case:([0-9a-f]{24}):refund$/i.exec(refund.sourceKey ?? "");
+  if (!m) return false;
+  const res = await SafetyCase.updateOne(
+    { _id: new Types.ObjectId(m[1]), actionTaken: "refund_pending_settlement" },
+    { $set: { actionTaken: "refund_processed", "financeTasks.$[t].status": "done", "financeTasks.$[t].completedAt": new Date() } },
+    { session, arrayFilters: [{ "t.type": "refund_settlement", "t.status": "open" }] },
+  );
+  return res.modifiedCount > 0;
 }
 
 export const safetyCaseRefundSourceKey = (caseId: unknown): string => `safety_case:${String(caseId)}:refund`;

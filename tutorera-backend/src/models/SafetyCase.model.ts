@@ -75,7 +75,7 @@ export interface ISafetyCase extends Document {
     submittedAt: Date;
   }[];
   assignedOfficer?: Types.ObjectId;
-  actionTaken?: "warning_issued" | "account_suspended" | "account_banned" | "refund_processed" | "none";
+  actionTaken?: "warning_issued" | "account_suspended" | "account_banned" | "refund_pending_settlement" | "refund_processed" | "none";
   internalNotes: {
     author: Types.ObjectId;
     text: string;
@@ -161,7 +161,9 @@ const safetyCaseSchema = new Schema<ISafetyCase>(
     assignedOfficer: { type: Schema.Types.ObjectId, ref: "User" },
     actionTaken: {
       type: String,
-      enum: ["warning_issued", "account_suspended", "account_banned", "refund_processed", "none"],
+      // refund_pending_settlement: refund approved/queued, not yet settled (see config/safetyCaseActions.ts).
+      // refund_processed: settled; also the legacy value on rows written before settlement was tracked.
+      enum: ["warning_issued", "account_suspended", "account_banned", "refund_pending_settlement", "refund_processed", "none"],
       default: "none",
     },
     internalNotes: [

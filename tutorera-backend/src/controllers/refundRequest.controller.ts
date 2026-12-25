@@ -11,6 +11,7 @@ import { escapeHtml } from "../utils/escapeHtml";
 import { renderTransactionalEmail } from "../utils/emailBrand";
 import logger from "../config/logger";
 import TutorRecovery from "../models/TutorRecovery.model";
+import { markSafetyCaseRefundSettled } from "../services/safetyCaseRefund.service";
 import { RecoveryError, cancelUnsettledRecovery, createTutorRecovery, notifyTutorRecoveryCreated } from "../services/tutorRecovery.service";
 import { refundedSoFar, linkRefundRecoveryToDispute } from "../services/billingDispute.service";
 import { rapidPayProvider } from "../services/rapidPayProvider.service";
@@ -464,6 +465,7 @@ export const verifyExternalRefundTransfer = async (req: AuthRequest, res: Respon
       await logAudit({ action: "external_refund_verified", actor: req.user?.name || "Finance", actorId: req.user?._id?.toString(),
         entity: "RefundRequest", targetId: current._id.toString(),
         metadata: { reference: settlementReference.trim(), evidenceReference: verificationEvidence.trim(), amount: refund.amount, resultingPaymentStatus: target } }, session);
+      await markSafetyCaseRefundSettled(refund, session);
       settled = refund;
     });
   } catch (err: any) {

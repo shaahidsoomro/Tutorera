@@ -9,6 +9,8 @@ import PaymentLedger from "../models/PaymentLedger.model";
 import TutorProfile from "../models/TutorProfile.model";
 import { resolveSafetyCase, listSafetyCases } from "../controllers/adminControlTower.controller";
 import { recordSafetyCaseRefundDecision } from "../services/safetyCaseRefund.service";
+import { recordExternalRefundTransfer, verifyExternalRefundTransfer } from "../controllers/refundRequest.controller";
+import { safetyCaseActionLabel } from "../config/safetyCaseActions";
 import { sendAgreementReminders } from "../services/legalAgreementReminder.service";
 
 const sendEmailMock = jest.fn().mockResolvedValue(undefined);
@@ -51,7 +53,7 @@ const resolve = async (admin: any, c: any, body: any) => {
 describe("safety case refund goes through the refund workflow", () => {
   it("creates one approved RefundRequest, a settlement task, and leaves the booking and ledger untouched", async () => {
     const { admin, booking, c } = await setup();
-    const res = await resolve(admin, c, { actionTaken: "refund_processed", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
+    const res = await resolve(admin, c, { actionTaken: "refund_pending_settlement", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
     expect(statusOf(res)).toBe(200);
     expect(bodyOf(res).refund.execution).toBe("refund_request_created");
     const rrs = await RefundRequest.find({ booking: booking._id }).lean();
@@ -66,8 +68,8 @@ describe("safety case refund goes through the refund workflow", () => {
 
   it("is idempotent per case", async () => {
     const { admin, c } = await setup();
-    await resolve(admin, c, { actionTaken: "refund_processed", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
-    const again = await resolve(admin, c, { actionTaken: "refund_processed", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
+    await resolve(admin, c, { actionTaken: "refund_pending_settlement", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
+    const again = await resolve(admin, c, { actionTaken: "refund_pending_settlement", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
     expect(statusOf(again)).toBe(409);
     const d = await recordSafetyCaseRefundDecision(c as any, (await SafetyCase.findById(c._id))!.booking, admin._id, "again again");
     expect(d.execution).toBe("existing_refund_request");
@@ -76,7 +78,7 @@ describe("safety case refund goes through the refund workflow", () => {
 
   it("does not create a refund while the payment is under verification", async () => {
     const { admin, booking, c } = await setup({ paymentStatus: "received" });
-    const res = await resolve(admin, c, { actionTaken: "refund_processed", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
+    const res = await resolve(admin, c, { actionTaken: "refund_pending_settlement", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
     expect(statusOf(res)).toBe(200);
     expect(await RefundRequest.countDocuments({})).toBe(0);
     expect((await Booking.findById(booking._id))!.paymentStatus).toBe("received");
@@ -86,11 +88,11 @@ describe("safety case refund goes through the refund workflow", () => {
   it("falls back to a manual task when a refund request already exists or the booking is not confirmed", async () => {
     const a = await setup();
     await RefundRequest.create({ student: a.student._id, booking: a.booking._id, tutor: a.tutor._id, amount: 1000, reason: "other", status: "pending" });
-    await resolve(a.admin, a.c, { actionTaken: "refund_processed", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
+    await resolve(a.admin, a.c, { actionTaken: "refund_pending_settlement", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
     expect(await RefundRequest.countDocuments({ booking: a.booking._id })).toBe(1);
     expect((await SafetyCase.findById(a.c._id))!.financeTasks.map((t) => t.type)).toEqual(["manual_refund"]);
     const b = await setup({ paymentStatus: "refunded" });
-    await resolve(b.admin, b.c, { actionTaken: "refund_processed", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
+    await resolve(b.admin, b.c, { actionTaken: "refund_pending_settlement", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" });
     expect((await Booking.findById(b.booking._id))!.paymentStatus).toBe("refunded");
     expect(await RefundRequest.countDocuments({ booking: b.booking._id })).toBe(0);
     expect((await SafetyCase.findById(b.c._id))!.financeTasks.map((t) => t.type)).toEqual(["manual_refund"]);
@@ -100,6 +102,64 @@ describe("safety case refund goes through the refund workflow", () => {
     const { admin, booking, c } = await setup({ paymentStatus: "refunded" });
     await resolve(admin, c, { actionTaken: "none", paymentAction: "dismiss", resolutionSummary: "No violation found here" });
     expect((await Booking.findById(booking._id))!.paymentStatus).toBe("refunded");
+  });
+});
+
+describe("safety case refund action value: pending settlement vs settled", () => {
+  const body = { actionTaken: "refund_pending_settlement", paymentAction: "refund", resolutionSummary: "Session not delivered as agreed" };
+  const callCtl = async (fn: any, user: any, params: any, b: any) => {
+    const r = mockRes();
+    await fn({ params, body: b, query: {}, user: { _id: user._id, name: user.name, role: "admin" } } as any, r);
+    return r;
+  };
+
+  it("new resolves store refund_pending_settlement (also when a legacy client sends refund_processed)", async () => {
+    const a = await setup();
+    await resolve(a.admin, a.c, body);
+    expect((await SafetyCase.findById(a.c._id))!.actionTaken).toBe("refund_pending_settlement");
+    const b = await setup();
+    await resolve(b.admin, b.c, { ...body, actionTaken: "refund_processed" });
+    expect((await SafetyCase.findById(b.c._id))!.actionTaken).toBe("refund_pending_settlement");
+    expect(await RefundRequest.countDocuments({})).toBe(2);
+  });
+
+  it("choosing the refund action alone (as the admin UI sends it) still queues the refund request", async () => {
+    const { admin, c } = await setup();
+    await resolve(admin, c, { actionTaken: "refund_pending_settlement", resolutionSummary: "Session not delivered as agreed" });
+    expect(await RefundRequest.countDocuments({ sourceKey: `safety_case:${c.id}:refund` })).toBe(1);
+  });
+
+  it("rejects the pending value on a case with no booking", async () => {
+    const admin = await mkUser("admin"); const tutor = await mkUser("tutor");
+    const c = await SafetyCase.create({ caseId: "SC-FU-NOBOOK", reportedUser: tutor._id, category: "harassment", severity: "medium" });
+    expect(statusOf(await resolve(admin, c, { actionTaken: "refund_pending_settlement", resolutionSummary: "Session not delivered as agreed" }))).toBe(400);
+  });
+
+  it("moves to refund_processed (and closes the settlement task) only when the refund is verified, idempotently", async () => {
+    const { admin, booking, c } = await setup();
+    const verifier = await mkUser("admin"); const recorder = await mkUser("admin");
+    await resolve(admin, c, body);
+    const rr = (await RefundRequest.findOne({ booking: booking._id }))!;
+    await callCtl(recordExternalRefundTransfer, recorder, { id: String(rr._id) }, { settlementReference: "BANK-REF-12345", settlementMethod: "bank_transfer", evidenceReference: "EVID-12345" });
+    expect((await SafetyCase.findById(c._id))!.actionTaken).toBe("refund_pending_settlement"); // recorded, not yet verified
+    const ver = await callCtl(verifyExternalRefundTransfer, verifier, { id: String(rr._id) }, { settlementReference: "BANK-REF-12345", verificationEvidence: "STATEMENT-12345", note: "Matched against bank statement" });
+    expect(statusOf(ver)).toBe(200);
+    const done = (await SafetyCase.findById(c._id))!;
+    expect(done.actionTaken).toBe("refund_processed");
+    expect(done.financeTasks.find((t) => t.type === "refund_settlement")!.status).toBe("done");
+    expect((await Booking.findById(booking._id))!.paymentStatus).toBe("refunded");
+    const { markSafetyCaseRefundSettled } = await import("../services/safetyCaseRefund.service");
+    expect(await markSafetyCaseRefundSettled({ sourceKey: `safety_case:${c.id}:refund` })).toBe(false); // idempotent
+  });
+
+  it("legacy refund_processed rows remain valid and are never rewritten", async () => {
+    const { tutor } = await setup();
+    const legacy = await SafetyCase.create({ caseId: "SC-LEGACY-1", reportedUser: tutor._id, category: "harassment", severity: "low", actionTaken: "refund_processed", status: "resolved" });
+    const { markSafetyCaseRefundSettled } = await import("../services/safetyCaseRefund.service");
+    expect(await markSafetyCaseRefundSettled({ sourceKey: `safety_case:${legacy.id}:refund` })).toBe(false);
+    expect((await SafetyCase.findById(legacy._id))!.actionTaken).toBe("refund_processed");
+    expect(safetyCaseActionLabel("refund_processed")).toBe("Refund settled");
+    expect(safetyCaseActionLabel("refund_pending_settlement")).toBe("Refund approved - awaiting settlement");
   });
 });
 
