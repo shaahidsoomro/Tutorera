@@ -635,6 +635,8 @@ export const publishAdminAgreement = async (req: AuthRequest, res: Response): Pr
       countryCode: country,
       verificationStatus: "approved",
       agreementVersion: { $ne: agreement.version },
+      // Tutors who never signed are already in approved_pending_agreement; they sign the current version anyway.
+      tutorStatus: { $ne: "approved_pending_agreement" },
     });
 
     for (const p of tutorProfiles) {

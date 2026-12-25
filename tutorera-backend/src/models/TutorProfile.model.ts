@@ -642,7 +642,11 @@ tutorProfileSchema.pre("save", function () {
     } else if (!agreementSatisfied && !p.marketplaceEligible) {
       // NON-NEGOTIABLE RULE: admin/document approval does NOT make a tutor active!
       // Must be approved_pending_agreement until explicit electronic contract acceptance succeeds.
-      p.tutorStatus = "approved_pending_agreement";
+      // A previously-active tutor whose new agreement version awaits re-acceptance keeps
+      // the more specific status (admin counts and the reminder job key on it); accepting
+      // sets agreementSatisfied and the branch below returns them to "active".
+      const reacceptancePending = p.tutorStatus === "agreement_reacceptance_required" || p.legacyAgreementStatus === "reacceptance_pending";
+      p.tutorStatus = reacceptancePending ? "agreement_reacceptance_required" : "approved_pending_agreement";
       p.agreementAcceptanceRequired = true;
       p.marketplaceEligible = false;
     } else if (p.tutorStatus !== "suspended" && p.tutorStatus !== "reverification_required") {

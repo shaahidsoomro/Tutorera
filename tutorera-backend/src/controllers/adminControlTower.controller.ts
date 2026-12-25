@@ -29,6 +29,7 @@ import ScheduledJobRun from "../models/ScheduledJobRun.model";
 import { JOB_SCHEDULES } from "../config/scheduledJobs";
 import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
 import { sumMoney, roundMoney } from "../utils/money";
+import { recordSafetyCaseRefundDecision, SafetyRefundDecision } from "../services/safetyCaseRefund.service";
 import {
   SAFETY_CATEGORIES, SAFETY_SEVERITIES, SAFETY_STATUSES, SAFETY_STATUS_TRANSITIONS, isObjectIdString,
   loadScopedSafetyCase, nextSafetyCaseId, scopedReportedUserIds, withSlaView,
@@ -677,9 +678,20 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
   safetyCase.resolvedAt = new Date();
   safetyCase.assignedOfficer = req.user?._id;
 
+  const baseFinanceTasks = [...(safetyCase.financeTasks ?? [])];
+  let refundDecision: SafetyRefundDecision | undefined;
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
+      refundDecision = undefined;
+      // Finance first, so the case record carries the refund tasks. Recomputed on every
+      // transaction attempt (a retry must not duplicate tasks or lose the field writes).
+      if (safetyCase.booking && paymentAction === "refund") {
+        const refundBookingId = (safetyCase.booking as any)._id ?? safetyCase.booking;
+        refundDecision = await recordSafetyCaseRefundDecision(safetyCase, refundBookingId, req.user?._id, resolutionSummary.trim(), session);
+      }
+      safetyCase.financeTasks = [...baseFinanceTasks, ...(refundDecision?.tasks ?? [])] as any;
+      for (const path of ["status", "actionTaken", "resolutionSummary", "resolvedAt", "assignedOfficer", "financeTasks"]) safetyCase.markModified(path);
       await safetyCase.save({ session });
 
       // If action is suspend/ban, update reported user and create enforcement record
@@ -725,10 +737,12 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
       // Finance resolution for disputed bookings
       if (safetyCase.booking && paymentAction) {
         const bookingId = (safetyCase.booking as any)._id ?? safetyCase.booking;
-        if (paymentAction === "refund") {
-          await Booking.findByIdAndUpdate(bookingId, { $set: { paymentStatus: "refunded" } }, { session });
-        } else if (paymentAction === "dismiss") {
-          await Booking.findByIdAndUpdate(bookingId, { $set: { paymentStatus: "confirmed" } }, { session });
+        // "refund" is a decision only (see recordSafetyCaseRefundDecision above): the booking is set
+        // to refunded solely by the verified-settlement step of the refund workflow.
+        // "dismiss" only releases a booking this process could have held; it never overwrites
+        // refunded/partially_refunded/chargeback states.
+        if (paymentAction === "dismiss") {
+          await Booking.findOneAndUpdate({ _id: bookingId, paymentStatus: "disputed" }, { $set: { paymentStatus: "confirmed" } }, { session });
         }
       }
 
@@ -738,14 +752,18 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
         actorId: req.user?._id?.toString(),
         entity: "SafetyCase",
         targetId: safetyCase._id.toString(),
-        metadata: { actionTaken, paymentAction: paymentAction ?? null },
+        metadata: { actionTaken, paymentAction: paymentAction ?? null, refundExecution: refundDecision?.execution ?? null, refundRequest: refundDecision?.refundRequest?.toString() ?? null },
       }, session);
     });
   } finally {
     await session.endSession();
   }
 
-  res.json({ success: true, message: "Safety case resolved successfully." });
+  res.json({
+    success: true,
+    message: "Safety case resolved successfully.",
+    ...(refundDecision ? { refund: { execution: refundDecision.execution, refundRequest: refundDecision.refundRequest ?? null, financeTasks: refundDecision.tasks.length } } : {}),
+  });
 };
 
 // @desc    Assign a safety case to an officer
