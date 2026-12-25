@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { captureException, instrumentDurableObjectWithSentry, withSentry } from "@sentry/cloudflare";
 import { handleAsNodeRequest } from "cloudflare:node";
 import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
@@ -6,21 +7,29 @@ import { JOB_SCHEDULES, type ScheduledJobName } from "../../../tutorera-backend/
 import { forwardToBackend, isInternalPath } from "./policy";
 import { runQueuedJob } from "./job-outcome";
 import { inspectJobQueue } from "./queue-inspection";
+import { registerSentryErrorReporter, sentryOptions } from "./sentry";
 
 interface Env {
-  BACKEND: DurableObjectNamespace<TutoreraBackend>;
+  BACKEND: DurableObjectNamespace<TutoreraBackendBase>;
   MONGO_URI: string;
   ENABLE_SCHEDULED_JOBS: string;
   MAINTENANCE_MODE?: string;
   PREVIEW_AUTH_TOKEN?: string;
   PREVIEW_READ_ONLY?: string;
+  /** Secret (`wrangler secret put SENTRY_DSN`). Absent = error tracking disabled. */
+  SENTRY_DSN?: string;
+  SENTRY_RELEASE?: string;
 }
 interface PendingJob { name: ScheduledJobName; attempts: number; nextAttempt: number }
 
 type BackendModule = typeof import("../../../tutorera-backend/src/runtime/cloudflareBackend");
 type NativeRuntime = BackendModule & { io: ReturnType<BackendModule["initSocket"]> };
 
-export class TutoreraBackend extends DurableObject<Env> {
+// Express handles its own errors, so they never reach the Worker runtime. The
+// app reports unexpected 5xx errors through this seam.
+registerSentryErrorReporter();
+
+class TutoreraBackendBase extends DurableObject<Env> {
   private connecting?: Promise<unknown>;
   private validated = false;
   private schemaSync?: Promise<void>;
@@ -142,7 +151,10 @@ export class TutoreraBackend extends DurableObject<Env> {
   }
 }
 
-export default {
+// The exported class name must stay "TutoreraBackend" (Durable Object migration).
+export const TutoreraBackend = instrumentDurableObjectWithSentry(sentryOptions, TutoreraBackendBase);
+
+export default withSentry(sentryOptions, {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (env.PREVIEW_READ_ONLY === "true" && (!env.PREVIEW_AUTH_TOKEN || env.PREVIEW_AUTH_TOKEN.length < 32)) {
       return new Response("Preview not configured", { status: 503, headers: { "X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-store" } });
@@ -176,6 +188,7 @@ export default {
       }
       return response;
     } catch (error) {
+      captureException(error, { tags: { source: "backend_unavailable" } }); // scrubbed by beforeSend
       const failure = error as { name?: string; code?: string; message?: string };
       console.error("backend_unavailable", {
         name: failure.name,
@@ -192,4 +205,4 @@ export default {
   async scheduled(event: ScheduledController, env: Env): Promise<void> {
     if (env.ENABLE_SCHEDULED_JOBS === "true") await env.BACKEND.getByName("api-primary-v2").enqueue(event.cron, event.scheduledTime);
   },
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<Env>);

@@ -7,8 +7,6 @@ import helmet from "helmet";
 import hpp from "hpp";
 import pinoHttp from "pino-http";
 import logger from "./config/logger";
-import { initSentry } from "./config/sentry";
-import { setupExpressErrorHandler } from "./config/sentry";
 import requestId from "./middlewares/requestId";
 import errorHandler from "./middlewares/errorHandler";
 import { generalLimiter } from "./middlewares/rateLimiters";
@@ -54,9 +52,6 @@ import { createInternalJobsRouter } from "./routes/internalJobs.routes";
 // or a real Socket.io server. server.ts wraps this app with the pieces that
 // genuinely need a running process (Socket.io, .listen(), graceful shutdown).
 const app = express();
-
-// Initialize Sentry error tracking before any routes so all errors are captured.
-initSentry();
 
 app.use(requestId);
 
@@ -154,9 +149,6 @@ app.use("/internal/jobs", createInternalJobsRouter());
 app.get("/", (req, res) => {
     res.json({ message: "Tutorera API is running 🚀" });
 });
-
-// Sentry error handler — captures unhandled exceptions before the app error handler.
-setupExpressErrorHandler(app);
 
 app.use(errorHandler);
 

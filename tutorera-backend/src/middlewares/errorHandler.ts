@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import logger from "../config/logger";
+import { reportError } from "../config/errorReporting";
 
 const errorHandler = (
   err: Error & { statusCode?: number; name?: string; code?: number; path?: string },
@@ -25,6 +26,11 @@ const errorHandler = (
     },
     err.message
   );
+
+  // Unexpected failures only: 4xx/validation errors are expected noise.
+  if (statusCode >= 500) {
+    reportError(err, { requestId: req.id === undefined ? undefined : String(req.id), method: req.method, path: req.originalUrl?.split("?")[0], statusCode });
+  }
 
   // Only trust err.message when the error was deliberately thrown with a known
   // statusCode (i.e. our own code intentionally raised it, like a 400/403/404
