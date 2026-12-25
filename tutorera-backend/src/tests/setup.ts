@@ -52,7 +52,7 @@ beforeAll(async () => {
     console.log("DEBUG: Connected to", mongoose.connection.host, "db=", mongoose.connection.db?.databaseName);
   } else {
     replSet = await MongoMemoryReplSet.create({
-      binary: { version: "4.4.29" },
+      binary: { version: "6.0.24" },
       replSet: { count: 1 },
       instanceOpts: [{ launchTimeout: 60000 }],
     });
