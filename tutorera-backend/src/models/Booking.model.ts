@@ -1,5 +1,6 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 import { minorUnitField } from "./minorUnits";
+import minorUnitsDualWrite from "./plugins/minorUnitsDualWrite";
 
 export interface IBooking extends Document {
   student: Types.ObjectId;
@@ -198,4 +199,5 @@ bookingSchema.index({ countryCode: 1, currency: 1, createdAt: -1 });
 bookingSchema.index({ paymentStatus: 1, createdAt: -1 });
 bookingSchema.index({ paymentStatus: 1, payoutStatus: 1 });
 
+bookingSchema.plugin(minorUnitsDualWrite, { modelName: "Booking" });
 export default mongoose.model<IBooking>("Booking", bookingSchema);

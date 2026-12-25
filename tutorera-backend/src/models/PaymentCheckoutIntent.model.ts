@@ -1,5 +1,6 @@
 import mongoose, { Schema, Types } from "mongoose";
 import { minorUnitField } from "./minorUnits";
+import minorUnitsDualWrite from "./plugins/minorUnitsDualWrite";
 
 // Explicit document shape so query typing does not rely on schema inference.
 export interface IPaymentCheckoutIntent {
@@ -37,4 +38,5 @@ const schema = new Schema<IPaymentCheckoutIntent>({
 }, { timestamps: true });
 schema.index({ state: 1, updatedAt: 1 });
 schema.index({ bid: 1, createdAt: -1 });
+schema.plugin(minorUnitsDualWrite, { modelName: "PaymentCheckoutIntent" });
 export default mongoose.model<IPaymentCheckoutIntent>("PaymentCheckoutIntent", schema);

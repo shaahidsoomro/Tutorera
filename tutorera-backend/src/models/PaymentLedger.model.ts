@@ -1,5 +1,6 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 import { minorUnitField } from "./minorUnits";
+import minorUnitsDualWrite from "./plugins/minorUnitsDualWrite";
 
 export interface IPaymentLedger extends Document {
   booking?: Types.ObjectId;
@@ -94,4 +95,5 @@ paymentLedgerSchema.index(
 paymentLedgerSchema.index({ providerTransactionId: 1, eventType: 1, createdAt: -1 });
 paymentLedgerSchema.index({ provider: 1, eventType: 1, status: 1, updatedAt: 1 });
 
+paymentLedgerSchema.plugin(minorUnitsDualWrite, { modelName: "PaymentLedger" });
 export default mongoose.model<IPaymentLedger>("PaymentLedger", paymentLedgerSchema);

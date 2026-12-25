@@ -1,5 +1,6 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 import { minorUnitField } from "./minorUnits";
+import minorUnitsDualWrite from "./plugins/minorUnitsDualWrite";
 
 export type PayoutState =
   | "pending"      // Identified as eligible; not yet sent to admin
@@ -106,4 +107,5 @@ tutorPayoutSchema.index({ tutor: 1, state: 1, requestedAt: -1 });
 tutorPayoutSchema.index({ state: 1, requestedAt: 1 });
 tutorPayoutSchema.index({ "recoveryOffsets.recovery": 1, state: 1 });
 
+tutorPayoutSchema.plugin(minorUnitsDualWrite, { modelName: "TutorPayout" });
 export default mongoose.model<ITutorPayout>("TutorPayout", tutorPayoutSchema);

@@ -28,7 +28,9 @@
     "migrate:booked-slot-index": "ts-node src/scripts/migrateBookedSlotStartAtIndex.ts",
     "migrate:retire-swich": "ts-node src/scripts/retireSwichMarketConfigs.ts",
     "migrate:reconcile-rapidpay-markets": "ts-node src/scripts/reconcileRapidPayMarketAvailability.ts",
-    "audit:data-integrity": "ts-node src/scripts/scanDataIntegrity.ts"
+    "audit:data-integrity": "ts-node src/scripts/scanDataIntegrity.ts",
+    "backfill:money-minor": "ts-node src/scripts/backfillMoneyMinorUnits.ts",
+    "reconcile:money-minor": "ts-node src/scripts/reconcileMoneyMinorUnits.ts"
   },
   "keywords": [],
   "author": "",

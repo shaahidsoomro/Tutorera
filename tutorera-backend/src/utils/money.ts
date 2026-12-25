@@ -69,8 +69,10 @@ export function roundToCurrency(amount: number, currency?: string | null): numbe
 // values already carry paisa).
 // ---------------------------------------------------------------------------
 
-const ZERO_EXPONENT_CURRENCIES = new Set(["JPY", "KRW", "VND", "CLP", "UGX", "XAF", "XOF", "ISK"]);
-const THREE_EXPONENT_CURRENCIES = new Set(["KWD", "BHD", "OMR", "JOD", "TND"]);
+export const ZERO_EXPONENT_CURRENCY_CODES: readonly string[] = ["JPY", "KRW", "VND", "CLP", "UGX", "XAF", "XOF", "ISK"];
+export const THREE_EXPONENT_CURRENCY_CODES: readonly string[] = ["KWD", "BHD", "OMR", "JOD", "TND"];
+const ZERO_EXPONENT_CURRENCIES = new Set(ZERO_EXPONENT_CURRENCY_CODES);
+const THREE_EXPONENT_CURRENCIES = new Set(THREE_EXPONENT_CURRENCY_CODES);
 
 /** Storage exponent (decimal places) for a currency. PKR/USD/AED/GBP/EUR and unknown/absent codes -> 2. */
 export function currencyExponent(currency?: string | null): 0 | 2 | 3 {
