@@ -14,6 +14,7 @@ import {
   passwordResetOtpEmail,
 } from "../utils/emailTemplates";
 import sendEmail from "../utils/sendEmail";
+import { isEmailDeliveryError } from "../utils/emailDeliveryError";
 import StudentProfile from "../models/StudentProfile.model";
 import TutorProfile from "../models/TutorProfile.model";
 import ParentProfile from "../models/ParentProfile.model";
@@ -708,7 +709,17 @@ export const requestEmailVerification = async (req: Request, res: Response): Pro
   await user.save();
   const subject = "Verify your TUTORERA email address";
   const html = `<h2>Verify your email address</h2><p>Hello ${user.name.replace(/[&<>"']/g, "")},</p><p>Use this six-digit code to verify your TUTORERA account:</p><p style="font-size:28px;font-weight:800;letter-spacing:6px;text-align:center">${otp}</p><p>This code expires in 10 minutes. If you did not create this account, you can ignore this email.</p>`;
-  await sendEmail({ to: user.email, subject, html, eventType: "email_verification_requested", category: "Auth", userId: user._id.toString() });
+  try {
+    await sendEmail({ to: user.email, subject, html, eventType: "email_verification_requested", category: "Auth", userId: user._id.toString(), requireDelivery: true });
+  } catch (err) {
+    // Roll the code back so an unsent OTP is not live. Answer with the same
+    // generic message as for unknown/verified emails (no account enumeration,
+    // no provider detail); the user can simply request a code again.
+    user.emailVerificationToken = undefined;
+    user.emailVerificationExpire = undefined;
+    await user.save();
+    console.error("[requestEmailVerification] email delivery failed:", isEmailDeliveryError(err) ? err.detail : err);
+  }
   res.status(200).json(response);
 };
 
@@ -772,11 +783,11 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
   user.resetPasswordLockedUntil = undefined;
   await user.save();
 
-  // Send directly via Resend — bypass the outbox queue for this time-critical
-  // OTP so a timing/consistency gap in the outbox cannot silently swallow it.
+  // Strict delivery: the OTP is only valid if the provider accepted the email.
+  // A failure abandons the queued job and rolls the OTP back below.
   try {
     const { subject, html } = passwordResetOtpEmail(user.name, otp);
-    await sendEmail({ to: user.email, subject, html, eventType: "password_reset_requested", category: "Auth" });
+    await sendEmail({ to: user.email, subject, html, eventType: "password_reset_requested", category: "Auth", requireDelivery: true });
     /* const result = await resend.emails.send({
       from: "TUTORERA® <noreply@tutorera.ac.pk>",
       to: user.email,
@@ -789,7 +800,7 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
     user.resetPasswordToken = undefined;
     user.resetPasswordExpire = undefined;
     await user.save();
-    console.error("[forgotPassword] Resend delivery failed:", err);
+    console.error("[forgotPassword] email delivery failed:", isEmailDeliveryError(err) ? err.detail : err);
     // Respond with the same generic success as an unknown email. A distinct failure
     // response would reveal that the account exists (email enumeration).
     res.status(200).json(genericResponse);
