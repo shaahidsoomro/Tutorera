@@ -13,6 +13,8 @@ const UNIT_TEST_PATTERN = [
   "<rootDir>/src/tests/postalLookup.controller.unit.test.ts",
   // Human Approval Workflow — all DB calls are mocked
   "<rootDir>/src/tests/adminApproval.test.ts",
+  // Admin UI permission map parity (reads the frontend file; no DB)
+  "<rootDir>/src/tests/frontendRbacParity.test.ts",
   // Payment totals aggregate (Booking model mocked)
   "<rootDir>/src/tests/paymentSummary.test.ts",
   // Infrastructure Probe — all external deps are mocked

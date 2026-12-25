@@ -7,6 +7,9 @@
 import mongoose, { Schema, Document } from "mongoose";
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
+// Outcome of running an approved action. "unsupported" means the action type has
+// no execution handler: approval is recorded but a human must perform the action.
+export type ApprovalExecutionStatus = "executed" | "failed" | "unsupported";
 
 export interface IAdminApprovalRequest extends Document {
   // Who requested it
@@ -27,6 +30,8 @@ export interface IAdminApprovalRequest extends Document {
   reviewedByAdminName?: string;
   reviewNote?: string;
   reviewedAt?: Date;
+  executionStatus?: ApprovalExecutionStatus;
+  executionError?: string;
 
   // TTL — requests auto-expire after 48 h if not acted on
   expiresAt: Date;
@@ -50,6 +55,8 @@ const schema = new Schema<IAdminApprovalRequest>(
     reviewedByAdminName: { type: String },
     reviewNote:   { type: String },
     reviewedAt:   { type: Date },
+    executionStatus: { type: String, enum: ["executed", "failed", "unsupported"] },
+    executionError:  { type: String },
     expiresAt:    { type: Date, required: true, index: { expireAfterSeconds: 0 } },
   },
   { timestamps: true }
