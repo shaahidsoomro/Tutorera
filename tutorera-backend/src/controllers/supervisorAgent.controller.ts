@@ -77,6 +77,7 @@ export const executeAgentQuery = async (req: AuthRequest, res: Response): Promis
   await SupervisorExecution.create({
     correlationId: result.correlationId,
     requestedBy,
+    query: result.query,
     intent: result.query,
     intentId: result.intent,
     status: result.status,
@@ -158,7 +159,7 @@ export const getSupervisorHistory = async (req: AuthRequest, res: Response): Pro
     .sort({ createdAt: -1 })
     .limit(limit)
     .select(
-      "correlationId intent intentId status selectedAgents agentStatuses durationMs warnings confidence createdAt plan toolCalls evidence validator citations answer feedback"
+      "correlationId query intent intentId status selectedAgents agentStatuses durationMs warnings confidence createdAt plan toolCalls evidence validator citations answer anomalies feedback"
     )
     .lean();
   res.status(200).json({ success: true, history });

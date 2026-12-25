@@ -43,6 +43,7 @@ export interface ISupervisorFeedback {
 export interface ISupervisorExecution extends Document {
   correlationId: string;
   requestedBy: string;
+  query: string;
   intent: string;
   intentId?: string;
   status: "success" | "partial" | "failed";
@@ -116,6 +117,7 @@ const schema = new Schema<ISupervisorExecution>(
   {
     correlationId: { type: String, required: true, unique: true, index: true },
     requestedBy: { type: String, required: true, index: true },
+    query: { type: String, required: true, maxlength: 2000 },
     intent: { type: String, required: true, maxlength: 1000 },
     intentId: { type: String, index: true },
     status: { type: String, enum: ["success", "partial", "failed"], required: true },
