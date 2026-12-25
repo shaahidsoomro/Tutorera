@@ -34,7 +34,7 @@ try {
       MONGO_URI: uri, JWT_SECRET: "native-fixture-jwt-secret-not-for-production", JWT_EXPIRES_IN: "1h",
       CLIENT_URL: "https://tutorera.ac.pk", USD_PKR_RATE: "1",
       SCHEDULER_MODE: "disabled", ENABLE_SCHEDULED_JOBS: "false", CLOUDFLARE_NATIVE_RUNTIME: "true",
-      // TEST-ONLY dummy so the fixture passes validateEnv() (default EMAIL_PROVIDER is sendpulse); never a real key.
+      // TEST-ONLY dummy so the fixture passes validateEnv() (SendPulse is the only provider); never a real key.
       SENDPULSE_API_KEY: "test-only",
       CLOUDINARY_CLOUD_NAME: "test-only", CLOUDINARY_API_KEY: "test-only", CLOUDINARY_API_SECRET: "test-only",
       EMAIL_USER: "test-only", EMAIL_PASS: "test-only", GROQ_API_KEY: "test-only",

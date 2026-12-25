@@ -60,11 +60,11 @@ const SUBPROCESSORS: SubprocessorItem[] = [
     safeguard: "State Bank of Pakistan Oversight, SBP Authorized Platform Settlement",
   },
   {
-    name: "Resend / SendGrid (Twilio Inc.)",
+    name: "SendPulse",
     purpose: "Transactional system emails, booking notifications, password resets, and verification messages.",
     category: "Communications",
-    location: "United States, European Union",
-    safeguard: "GDPR Compliant DPA, SCCs, TLS 1.3 Transmission Encryption",
+    location: "Provider-hosted (see SendPulse documentation)",
+    safeguard: "Data Processing Agreement, TLS Transmission Encryption",
   },
   {
     name: "Cloudflare Inc.",

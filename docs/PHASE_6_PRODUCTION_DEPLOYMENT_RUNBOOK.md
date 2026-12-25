@@ -20,9 +20,8 @@ Before opening traffic to public users and search engines, the following infrast
 | **Backend** | `SWICH_USERNAME` | **YES** | Live production merchant username |
 | **Backend** | `SWICH_PASSWORD` | **YES** | Live production merchant password |
 | **Backend** | `SWICH_ACCOUNT_NO` | **YES** | Production Switch account number |
-| **Backend** | `SENDPULSE_API_KEY` | **YES** | Production SendPulse API key (outbound email provider; default `EMAIL_PROVIDER=sendpulse`) |
+| **Backend** | `SENDPULSE_API_KEY` | **YES** | Production SendPulse API key (the only outbound email provider) |
 | **Backend** | `SENDPULSE_FROM_EMAIL` / `SENDPULSE_FROM_NAME` | Optional | Sender identity (defaults: `noreply@tutorera.ac.pk` / `TUTORERA`) |
-| **Backend** | `RESEND_WEBHOOK_SECRET` | Only if `EMAIL_PROVIDER=resend` | Svix webhook secret (`whsec_...`) for the legacy `/webhooks/resend` route; not needed with SendPulse |
 | **Backend** | `ENABLE_DIRECT_BOOKING` | Optional | `"true"` or `"false"` (Feature flag governed) |
 | **Backend** | `MONGO_URI` | **YES** | MongoDB Atlas connection string with replica set & TLS |
 | **Frontend** | `NEXT_PUBLIC_API_URL` | **YES** | Production backend API endpoint (`https://api.tutorera.com/api/v1`) |
@@ -36,11 +35,10 @@ Before opening traffic to public users and search engines, the following infrast
 Verify that the backend web process safely refuses to boot or serve checkouts if credentials or endpoints point to sandbox in production:
 ```bash
 # Verify unit/integration tests pass
-npm test -- src/tests/swich-runtime-config.test.ts src/tests/email-webhook-security.test.ts
+npm test -- src/tests/swich-runtime-config.test.ts
 ```
 Expected output:
 - `assertSwichRuntimeConfiguration()` throws error code `SWICH_PRODUCTION_URL_INVALID` if hostname contains `sandbox`.
-- `handleResendWebhook()` responds with HTTP `503 Service Unavailable` if `RESEND_WEBHOOK_SECRET` is unset.
 
 ### 2.2 Smoke Test 2: Live Payment Reconciliation Check (P0-03)
 Verify scheduled job leasing and reconciliation polling:
@@ -123,7 +121,7 @@ curl -I https://tutorera.com/dashboard
 
 | Phase | Description | Status | Sign-off Criteria |
 |---|---|---|---|
-| **Phase 0** | Switch Live, Resend Signature, Payment Reconciler | **READY** | Unit tests passing, live keys provisioned |
+| **Phase 0** | Switch Live, Payment Reconciler | **READY** | Unit tests passing, live keys provisioned |
 | **Phase 1** | Authoritative USD & Single Eligibility Authority | **READY** | Data migration validated via ledger |
 | **Phase 2** | Distributed Job Lease Locking & Logs | **READY** | Leases confirmed in MongoDB |
 | **Phase 3** | Single-Source Contracts & Type Safety | **READY** | Zero TypeScript compilation errors |

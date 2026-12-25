@@ -5,7 +5,7 @@
 //      cannot keep using tokens issued before the ban.
 //   2. JWT uses explicit algorithm HS256.
 //   3. generateToken imported properly (no runtime require() in googleAuth path).
-//   4. Env startup does not require EMAIL_USER / EMAIL_PASS / bare RESEND.
+//   4. Env startup does not require EMAIL_USER / EMAIL_PASS / any legacy provider key.
 //   5. optionalAuth also honours sessionInvalidBefore.
 
 import request from "supertest";
