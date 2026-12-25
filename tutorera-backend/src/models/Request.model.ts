@@ -5,6 +5,7 @@ export interface IRequest extends Document {
   // The account that will receive tuition. For a parent-posted requirement,
   // `student` remains the accountable requester and `learner` is the linked child.
   learner?: Types.ObjectId;
+  parent?: Types.ObjectId;
   subject: string;
   level: string;
   description: string;
@@ -78,6 +79,7 @@ const requestSchema = new Schema<IRequest>(
       required: true,
     },
     learner: { type: Schema.Types.ObjectId, ref: "User" },
+    parent: { type: Schema.Types.ObjectId, ref: "User" },
     subject: { type: String, required: true, trim: true },
     level: {
       type: String,

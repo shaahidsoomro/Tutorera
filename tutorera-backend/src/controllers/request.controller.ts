@@ -124,6 +124,7 @@ export const createRequest = async (req: AuthRequest, res: Response): Promise<vo
   const request = await Request.create({
     student: req.user?._id,
     ...createData,
+    ...(createData.learner && req.user?.role === "parent" ? { parent: req.user._id } : {}),
     countryCode: market.countryCode,
     countryName: market.countryName,
     currency: market.currency,
@@ -1069,8 +1070,10 @@ export async function finalizeBidAcceptance(bidId: string, io: any, amountPaid?:
         amount: fees.studentTotal, currency: bid.currency || request.currency || "PKR", session,
       });
 
+      const bookingParent = request.parent;
+      const bookingStudent = bookingParent ? (request.learner || request.student) : request.student;
       const bookingArr = await Booking.create([{
-        student: request.student,
+        student: bookingStudent,
         tutor: bid.tutor,
         request: request._id,
         bid: bid._id,
@@ -1095,9 +1098,7 @@ export async function finalizeBidAcceptance(bidId: string, io: any, amountPaid?:
         schedule: request.schedule,
         teachingMode: request.teachingMode,
         isFirstSession: existingBookingsCount === 0,
-        // B8: carry the parent through on parent-posted requests so the
-        // booking is findable by the parent and the learner is known.
-        ...(request.learner ? { parent: request.student } : {}),
+        ...(bookingParent ? { parent: bookingParent } : {}),
         // Payment already succeeded via the authorized payment gateway before this booking
         // was ever created — no manual confirmation step needed.
         paymentStatus: "confirmed",
@@ -1292,7 +1293,7 @@ export const createDirectBookingRequest = async (req: AuthRequest, res: Response
   }
   const request = await Request.create({
     student: studentId,
-    ...(isGuardianBooking ? { learner: studentId, learnerType: "child" as const } : {}),
+    ...(isGuardianBooking ? { learner: studentId, learnerType: "child" as const, parent: req.user?._id } : {}),
     subject,
     level,
     description,
@@ -1683,6 +1684,9 @@ export const repostRequest = async (req: AuthRequest, res: Response): Promise<vo
   // Create fresh request document, preserving old request for analytics
   const newRequest = await Request.create({
     student: oldRequest.student,
+    learner: oldRequest.learner,
+    learnerType: oldRequest.learnerType,
+    parent: oldRequest.parent,
     subject: oldRequest.subject,
     level: oldRequest.level,
     description: req.body?.description || oldRequest.description,
