@@ -92,28 +92,35 @@ export const getOrCreateConversation = async (
     return;
   }
 
-  const isStudent = booking.student.toString() === userId?.toString();
+  // B8: on a parent-posted booking `student` is the child and `parent` the guardian.
+  // The guardian chats under their own identity, which is the same student-tutor pair
+  // the offer-stage conversation was opened with (request.student is the parent).
+  const isGuardian = !!booking.parent && booking.parent.toString() === userId?.toString();
+  const isStudent = isGuardian || booking.student.toString() === userId?.toString();
   const isTutor = booking.tutor.toString() === userId?.toString();
+  // The tutor and guardian use the guardian pair; the child (if allowed to chat) uses their own.
+  const isChild = booking.student.toString() === userId?.toString();
+  const chatStudentId = booking.parent && !isChild ? booking.parent : booking.student;
 
   if (!isStudent && !isTutor) {
     res.status(403).json({ success: false, message: "Not authorized" });
     return;
   }
 
-  if (!(await isConversationStudentEligible(booking.student))) {
+  if (!(await isConversationStudentEligible(chatStudentId))) {
     res.status(403).json({ success: false, code: "STUDENT_CHAT_UNAVAILABLE" });
     return;
   }
 
-  // Find existing conversation
-  let conversation = await Conversation.findOne({ bookings: bookingId })
+  // Find existing conversation for this student identity.
+  let conversation = await Conversation.findOne({ bookings: bookingId, ...(booking.parent ? { student: chatStudentId } : {}) })
     .populate("student", "name avatar")
     .populate("tutor", "name avatar");
 
   // Attach the booking to the pair's conversation (created on first contact,
   // possibly at the offer stage).
   if (!conversation) {
-    conversation = await upsertPairConversation(booking.student, booking.tutor, { stage: "booking", bookingId });
+    conversation = await upsertPairConversation(chatStudentId, booking.tutor, { stage: "booking", bookingId });
   }
 
   // Reset unread count for current user
