@@ -13,4 +13,9 @@ describe("canonical API deployment health checks", () => {
     const res = await request(app).get("/health/ready").expect(200);
     expect(res.body).toEqual({ status: "ready" });
   });
+  it("reports the pool size the live driver actually uses", async () => {
+    const res = await request(app).get("/health/db").expect(200);
+    const live = (mongoose.connection.getClient() as unknown as { options: { maxPoolSize: number } }).options.maxPoolSize;
+    expect(res.body.configuredMaxPoolSize).toBe(live);
+  });
 });

@@ -72,7 +72,10 @@ export function createHealthRouter(checkDatabase: () => Promise<boolean> = async
     res.json({
       readyState: mongoose.connection.readyState,
       readyStateLabel: ["disconnected", "connected", "connecting", "disconnecting"][mongoose.connection.readyState] ?? "unknown",
-      configuredMaxPoolSize: parseInt(process.env.MONGO_MAX_POOL_SIZE || "5", 10),
+      // Report what the live driver actually uses (the Worker sets its own pool size),
+      // falling back to the same default as config/db.ts.
+      configuredMaxPoolSize: (client as unknown as { options?: { maxPoolSize?: number } }).options?.maxPoolSize
+        ?? parseInt(process.env.MONGO_MAX_POOL_SIZE || "10", 10),
       servers: serverStats,
     });
   });
