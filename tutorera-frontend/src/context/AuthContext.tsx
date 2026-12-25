@@ -148,6 +148,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logout = async () => {
+    // Always clear local session state first, whether or not the server call succeeds.
     setUser(null);
     setToken(null);
     void api

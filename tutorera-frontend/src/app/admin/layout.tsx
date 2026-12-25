@@ -46,31 +46,8 @@ import {
 import Link from "next/link";
 import { usePathname,useRouter } from "next/navigation";
 import { useEffect,useRef,useState } from "react";
+import { hasAdminPermission as hasPermission } from "@/lib/adminPermissions";
 import MuiAdminProvider from "./MuiAdminProvider";
-
-const ROLE_PERMISSIONS: Record<string, string[]> = {
-  super_admin: ["*"],
-  marketplace_operations: ["request.read","request.extend","request.rematch","request.close","request.escalate","matching.read","matching.configure","matching.simulate","bookings.read","bookings.manage","market.read","market.configure","analytics.read","system.monitor"],
-  student_success: ["student.read","request.read","request.extend","request.rematch","request.close","request.escalate","bookings.read","claims.read","analytics.read"],
-  tutor_operations: ["tutor.read","tutor.quality_manage","tutor.verify","tutor.reject","tutor.suspend","bookings.read","analytics.read"],
-  verification_officer: ["tutor.read","tutor.verify","tutor.reject","audit.read"],
-  trust_and_safety: ["safety.read","safety.create","safety.update","safety.resolve","claims.read","claims.manage","users.read","tutor.suspend","audit.read"],
-  finance: ["claims.read","payment.read","payment.manage","payment.refund","payout.read","payout.approve","payout.process","finance.reconcile","finance.fee_configure","bookings.read","analytics.read"],
-  support: ["student.read","tutor.read","request.read","bookings.read","claims.read","safety.create","payment.read"],
-  growth: ["growth.read","growth.manage","broadcast.send","analytics.read","users.read"],
-  content: ["growth.read","analytics.read"],
-  analyst: ["analytics.read","request.read","tutor.read","student.read","bookings.read","payment.read","matching.read","growth.read","market.read","audit.read","system.monitor"],
-  country_admin: ["market.read","market.configure","analytics.read","tutor.read","student.read","request.read","bookings.read","payment.read","payout.read","finance.fee_configure","audit.read"],
-};
-
-function hasPermission(adminRole?: string, adminPermissions?: string[], required?: string): boolean {
-  if (!required) return true;
-  if (adminRole === "super_admin" || adminPermissions?.includes("*")) return true;
-  if (adminPermissions?.includes(required)) return true;
-  const perms = ROLE_PERMISSIONS[adminRole || ""] || [];
-  if (perms.includes("*") || perms.includes(required)) return true;
-  return false;
-}
 
 interface NavSection {
   title: string;

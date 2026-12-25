@@ -6,6 +6,7 @@ const mockFindById = jest.fn();
 const mockFindOneAndUpdate = jest.fn();
 const mockUpdateMany = jest.fn().mockResolvedValue({});
 const mockFind = jest.fn();
+const mockUpdateOne = jest.fn().mockResolvedValue({});
 
 jest.mock("../models/AdminApprovalRequest.model", () => ({
   __esModule: true,
@@ -13,6 +14,7 @@ jest.mock("../models/AdminApprovalRequest.model", () => ({
     create: mockCreate,
     findById: mockFindById,
     findOneAndUpdate: mockFindOneAndUpdate,
+    updateOne: mockUpdateOne,
     updateMany: mockUpdateMany,
     find: jest.fn().mockReturnValue({ sort: jest.fn().mockResolvedValue([]) }),
   },
@@ -157,5 +159,51 @@ describe("reviewApprovalRequest", () => {
       expect.objectContaining({ $set: expect.objectContaining({ status: "rejected" }) }),
       expect.anything()
     );
+  });
+
+  it("records an 'unsupported' execution outcome for actions with no handler", async () => {
+    const req = makePendingRequest();
+    mockFindById.mockResolvedValue(req);
+    mockFindOneAndUpdate.mockResolvedValue({ ...req, status: "approved", payload: {} });
+    const result = await reviewApprovalRequest({
+      approvalRequestId: "req-1",
+      reviewingAdminId: "admin-b",
+      reviewingAdminName: "Admin B",
+      decision: "approved",
+    });
+    expect(result.executionStatus).toBe("unsupported");
+    expect(mockUpdateOne).toHaveBeenCalledWith(
+      { _id: "req-1" },
+      { $set: { executionStatus: "unsupported" } }
+    );
+  });
+
+  it("records a 'failed' execution outcome (with the error) when the handler throws", async () => {
+    const req = makePendingRequest({ action: "user.ban" });
+    mockFindById.mockResolvedValue(req);
+    // user.ban without a safetyCaseId throws before touching the database.
+    mockFindOneAndUpdate.mockResolvedValue({ ...req, status: "approved", payload: { targetId: "u1", reason: "abuse" } });
+    const result = await reviewApprovalRequest({
+      approvalRequestId: "req-1",
+      reviewingAdminId: "admin-b",
+      reviewingAdminName: "Admin B",
+      decision: "approved",
+    });
+    expect(result.status).toBe("approved");
+    expect(result.executionStatus).toBe("failed");
+    expect(result.executionError).toMatch(/safety case/i);
+  });
+
+  it("does not run or record execution for a rejection", async () => {
+    const req = makePendingRequest({ action: "user.ban" });
+    mockFindById.mockResolvedValue(req);
+    mockFindOneAndUpdate.mockResolvedValue({ ...req, status: "rejected" });
+    await reviewApprovalRequest({
+      approvalRequestId: "req-1",
+      reviewingAdminId: "admin-b",
+      reviewingAdminName: "Admin B",
+      decision: "rejected",
+    });
+    expect(mockUpdateOne).not.toHaveBeenCalled();
   });
 });

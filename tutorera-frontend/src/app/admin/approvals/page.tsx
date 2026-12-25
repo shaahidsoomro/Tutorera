@@ -20,6 +20,10 @@ interface ApprovalRequest {
   reviewedByAdminName?: string;
   reviewNote?: string;
   reviewedAt?: string;
+  /** True when approving runs the action; false means approval is recorded only. */
+  autoExecutes?: boolean;
+  executionStatus?: "executed" | "failed" | "unsupported";
+  executionError?: string;
 }
 
 function timeLeft(expiresAt: string): string {
@@ -57,6 +61,7 @@ export default function ApprovalsPage() {
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const { user } = useAuth();
   const canReview =
     user?.adminRole === "super_admin" ||
@@ -79,8 +84,17 @@ export default function ApprovalsPage() {
 
   async function decide(id: string, decision: "approved" | "rejected") {
     setReviewing(id);
+    setError("");
+    setNotice("");
     try {
-      await api.post(`/admin/approvals/${id}/review`, { decision, reviewNote: notes[id] || "" });
+      const { data: reviewed } = await api.post(`/admin/approvals/${id}/review`, { decision, reviewNote: notes[id] || "" });
+      if (decision === "rejected") setNotice("Request rejected. No action was taken.");
+      else if (reviewed?.executionStatus === "executed") setNotice("Approved and executed.");
+      else if (reviewed?.executionStatus === "failed")
+        setError(`Approved, but the action FAILED to run${reviewed.executionError ? `: ${reviewed.executionError}` : ""}. Nothing was changed - perform it manually.`);
+      else if (reviewed?.executionStatus === "unsupported")
+        setNotice("Approval recorded. This action type is not executed automatically - someone must perform it manually.");
+      else setNotice("Approval recorded.");
       setNotes((prev) => { const next = { ...prev }; delete next[id]; return next; });
       await load();
     } catch (err: unknown) {
@@ -103,7 +117,8 @@ export default function ApprovalsPage() {
           Approval Queue
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: TEXT_COLORS.muted }}>
-          Sensitive actions that require a second admin to approve before execution.
+          Sensitive actions that require a second admin to approve. Supported actions (user suspend, ban, reinstate)
+          run automatically on approval; all other action types are recorded only and must be carried out manually.
         </p>
       </div>
 
@@ -145,6 +160,23 @@ export default function ApprovalsPage() {
           >
             ×
           </button>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          role="status"
+          style={{
+            background: STATUS_COLORS.success.bg,
+            border: `1px solid ${STATUS_COLORS.success.border}`,
+            color: STATUS_COLORS.success.color,
+            borderRadius: 8,
+            padding: "10px 14px",
+            marginBottom: 16,
+            fontSize: 13,
+          }}
+        >
+          {notice}
         </div>
       )}
 
@@ -199,6 +231,20 @@ export default function ApprovalsPage() {
                       }}
                     >
                       ⏳ {timeLeft(r.expiresAt)}
+                    </span>
+                    <span
+                      data-testid="approval-execution-mode"
+                      style={{
+                        background: C.card,
+                        color: TEXT_COLORS.muted,
+                        border: `1px solid ${C.border}`,
+                        borderRadius: 20,
+                        padding: "2px 8px",
+                        fontSize: 11,
+                        fontWeight: 600,
+                      }}
+                    >
+                      {r.autoExecutes ? "Runs automatically on approval" : "Approval recorded only - manual follow-up"}
                     </span>
                   </div>
                   <div style={{ marginTop: 6, fontSize: 13, color: TEXT_COLORS.secondary }}>
