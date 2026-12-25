@@ -310,34 +310,46 @@ export async function rejectComponent(
   const rejectionField = getComponentRejectionField(component);
   const reviewedField = getComponentReviewedField(component);
 
-  (profile as any)[statusField] = "rejected";
-  (profile as any)[rejectionField] = rejectionReason.trim();
-  (profile as any)[reviewedField] = new Date();
+  // The decision is computed once, from the pre-rejection state, and applied
+  // inside the transaction callback. A transient transaction retry re-applies it:
+  // mongoose treats a document as saved after an aborted attempt (and the
+  // pre-save hook has already flipped isVerified in memory), so without this the
+  // retried attempt would silently drop the profile write.
 
   // T2: Rejecting a live tutor's core document must remove them from the
   // marketplace. CNIC, Degree and Demo Video are mandatory for marketplace
   // approval — rejecting any one of them revokes verification eligibility.
   const coreComponents = ["cnic", "degree", "demoVideo"];
-  const wasVerified = profile.isVerified === true;
-  const wasEligible = profile.marketplaceEligible === true;
-  if (coreComponents.includes(component) && (wasVerified || wasEligible)) {
-    profile.isVerified = false;
-    profile.marketplaceEligible = false;
-    profile.verificationStatus = "rejected";
-    // An explicit rejection overrides a blanket exemption (the pre-save hook
-    // would otherwise keep an exempt tutor verified and visible).
-    profile.adminApprovalExempt = false;
-  }
+  const revokeMarketplace = coreComponents.includes(component) &&
+    (profile.isVerified === true || profile.marketplaceEligible === true);
+  const applyRejection = () => {
+    const touched: string[] = [statusField, rejectionField, reviewedField];
+    (profile as any)[statusField] = "rejected";
+    (profile as any)[rejectionField] = rejectionReason.trim();
+    (profile as any)[reviewedField] = new Date();
+    if (revokeMarketplace) {
+      profile.isVerified = false;
+      profile.marketplaceEligible = false;
+      profile.verificationStatus = "rejected";
+      // An explicit rejection overrides a blanket exemption (the pre-save hook
+      // would otherwise keep an exempt tutor verified and visible).
+      profile.adminApprovalExempt = false;
+      touched.push("isVerified", "marketplaceEligible", "verificationStatus", "adminApprovalExempt");
+    }
+    for (const path of touched) (profile as any).markModified?.(path);
+  };
 
   const tutorUser = await User.findById(item.tutor).select("name email applicationId");
 
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
+      applyRejection();
       await profile.save({ validateBeforeSave: false, session });
       item.status = "rejected";
       item.rejectionReason = rejectionReason.trim();
       item.completedAt = new Date();
+      for (const path of ["status", "rejectionReason", "completedAt"]) (item as any).markModified?.(path);
       await item.save({ session });
       await AdminVerificationReview.create([{
         tutor: item.tutor,

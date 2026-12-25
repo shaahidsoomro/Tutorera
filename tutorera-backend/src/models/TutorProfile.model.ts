@@ -636,7 +636,8 @@ tutorProfileSchema.pre("save", function () {
       // approved by an administrator. A self-selected subject alone never
       // unlocks marketplace visibility or bidding.
       p.tutorStatus = "approved_pending_subject_approval";
-      p.agreementAcceptanceRequired = false;
+      // T3: never clear a pending re-acceptance of a newly published agreement.
+      if (p.legacyAgreementStatus !== "reacceptance_pending") p.agreementAcceptanceRequired = false;
       p.marketplaceEligible = false;
     } else if (!agreementSatisfied && !p.marketplaceEligible) {
       // NON-NEGOTIABLE RULE: admin/document approval does NOT make a tutor active!
