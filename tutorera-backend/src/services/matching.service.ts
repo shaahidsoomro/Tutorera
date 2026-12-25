@@ -30,7 +30,7 @@ import { sendNotification } from "../utils/socket";
 import sendEmail from "../utils/sendEmail";
 import { newMatchedRequestEmail } from "../utils/emailTemplates";
 import logger from "../config/logger";
-import { isReverificationEnforced } from "../config/reverification";
+import { isOnAdminReverificationHold, isReverificationEnforced } from "../config/reverification";
 
 export interface MatchReason {
   text: string;
@@ -251,11 +251,12 @@ export class MatchingService {
       verificationStatus: "approved",
       suspendedAt: { $exists: false },
     };
-    // Opt-in (REVERIFICATION_ENFORCE=true): a tutor an admin has put on
-    // re-verification hold is excluded from every matching mode. Flag OFF adds
-    // no re-verification clause. (The previous `{ $exists: false }` never
-    // matched a Mongoose-created profile, whose schema default stores `false`.)
-    if (isReverificationEnforced()) query.reVerificationRequired = { $ne: true };
+    // An admin re-verification hold is an explicit moderation action: always
+    // excluded from every matching mode, independent of REVERIFICATION_ENFORCE.
+    // (The old `{ $exists: false }` never matched a Mongoose-created profile,
+    // whose schema default stores `false`.) Only the overdue-campaign gating
+    // below stays behind the flag.
+    query.reVerificationRequired = { $ne: true };
     if (request.schoolOfferingId) query.schoolOfferingIds = request.schoolOfferingId;
 
     // Teaching Mode & Safety Filter
@@ -761,13 +762,14 @@ export class MatchingService {
     await this.primeTutorCalendars([tutor]);
     const limit = options.limit || 20;
 
-    // Opt-in (REVERIFICATION_ENFORCE=true), same gate as getEligibleTutors: a
-    // tutor on admin re-verification hold gets no feed; an overdue campaign
-    // tutor loses home (in-person) demand only. Online is never affected, so
-    // an in-person-only overdue tutor has nothing left to be offered.
+    // A tutor on admin re-verification hold gets no feed, always (same as
+    // getEligibleTutors; independent of REVERIFICATION_ENFORCE).
+    if (isOnAdminReverificationHold(tutor)) return [];
+    // Opt-in (REVERIFICATION_ENFORCE=true): an overdue campaign tutor loses
+    // home (in-person) demand only. Online is never affected, so an in-person-only
+    // overdue tutor has nothing left to be offered.
     let onlineDemandOnly = false;
     if (isReverificationEnforced()) {
-      if (tutor.reVerificationRequired) return [];
       if (tutor.reverification?.status === "overdue") {
         if (tutor.teachingMode === "in-person") return [];
         onlineDemandOnly = true;

@@ -20,21 +20,17 @@ const ids = (rows: Array<{ _id: any }>) => rows.map((r) => String(r._id)).sort()
 const onlineRequest = { teachingMode: "online", countryCode: "PK" } as any;
 
 describe("getEligibleTutors: reVerificationRequired gate", () => {
-  it("matches Mongoose-created tutors (stored default false) with the flag OFF and adds no re-verification clause", async () => {
-    delete process.env.REVERIFICATION_ENFORCE;
-    const ok = await makeTutor({ ...base });
-    const held = await makeTutor({ ...base, reVerificationRequired: true });
-    const spy = jest.spyOn(TutorProfile, "find");
-    const found = ids(await MatchingService.getEligibleTutors(onlineRequest));
-    expect(JSON.stringify(spy.mock.calls.map((c) => c[0]))).not.toContain("reVerificationRequired");
-    expect(found).toEqual(ids([ok.profile, held.profile])); // flag off: held tutors are not gated here
-  });
-
-  it("flag ON excludes only tutors on re-verification hold", async () => {
-    process.env.REVERIFICATION_ENFORCE = "true";
+  it.each([undefined, "false", "true"])("matches Mongoose-created tutors (stored default false) and ALWAYS excludes admin holds (REVERIFICATION_ENFORCE=%s)", async (flag) => {
+    if (flag === undefined) delete process.env.REVERIFICATION_ENFORCE; else process.env.REVERIFICATION_ENFORCE = flag;
     const ok = await makeTutor({ ...base });
     await makeTutor({ ...base, reVerificationRequired: true });
     expect(ids(await MatchingService.getEligibleTutors(onlineRequest))).toEqual(ids([ok.profile]));
+  });
+
+  it("a campaign state alone is not an admin hold: overdue tutors stay matchable online with the flag off", async () => {
+    delete process.env.REVERIFICATION_ENFORCE;
+    const overdue = await makeTutor({ ...base, reverification: { status: "overdue", reasons: [], remindersSent: 0 } });
+    expect(ids(await MatchingService.getEligibleTutors(onlineRequest))).toEqual(ids([overdue.profile]));
   });
 });
 
@@ -45,18 +41,17 @@ describe("getRecommendedRequestsForTutor: same gate behind REVERIFICATION_ENFORC
   }
   const feed = async (profile: any) => MatchingService.getRecommendedRequestsForTutor(await TutorProfile.findById(profile._id) as any, { limit: 5 });
 
-  it("flag OFF: held and overdue tutors still get the unchanged query", async () => {
+  it("flag OFF: an overdue (campaign-only) tutor still gets the unchanged query", async () => {
     delete process.env.REVERIFICATION_ENFORCE;
-    const held = await makeTutor({ ...base, teachingMode: "both", reVerificationRequired: true });
     const overdue = await makeTutor({ ...base, teachingMode: "both", reverification: { status: "overdue", reasons: [], remindersSent: 0 } });
     const spy = stubRequestFind();
-    await feed(held.profile); await feed(overdue.profile);
-    expect(spy).toHaveBeenCalledTimes(2);
-    for (const call of spy.mock.calls) expect(JSON.stringify(call[0])).not.toContain("teachingMode");
+    await feed(overdue.profile);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(spy.mock.calls[0][0])).not.toContain("teachingMode");
   });
 
-  it("flag ON: re-verification hold returns nothing and never queries", async () => {
-    process.env.REVERIFICATION_ENFORCE = "true";
+  it.each([undefined, "false", "true"])("admin hold returns nothing and never queries, regardless of the flag (REVERIFICATION_ENFORCE=%s)", async (flag) => {
+    if (flag === undefined) delete process.env.REVERIFICATION_ENFORCE; else process.env.REVERIFICATION_ENFORCE = flag;
     const held = await makeTutor({ ...base, teachingMode: "both", reVerificationRequired: true });
     const spy = stubRequestFind();
     expect(await feed(held.profile)).toEqual([]);
