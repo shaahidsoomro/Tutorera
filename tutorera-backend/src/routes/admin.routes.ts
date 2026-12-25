@@ -10,6 +10,7 @@ import {
   getAllUsers,
   toggleUserStatus,
   getAllBookings,
+  getBookingPaymentSummary,
   updatePaymentStatus,
   reviewPaymentConfirmation,
   verifyExternalPayout,
@@ -265,6 +266,7 @@ router.patch("/verify/bulk", requirePermission("tutor.verify"), bulkVerifyTutors
 router.patch("/verify/:id", requirePermission("tutor.verify"), verifyTutor);
 router.get("/users", requirePermission("users.read"), getAllUsers);
 router.patch("/users/:id/status", requirePermission("users.manage"), toggleUserStatus);
+router.get("/bookings/payment-summary", requirePermission("payment.read"), getBookingPaymentSummary);
 router.get("/bookings", requirePermission("bookings.read"), getAllBookings);
 router.patch("/bookings/:id/payment", validateBooking(updateAdminPaymentSchema), updatePaymentStatus);
 router.post("/bookings/:id/payment/confirmation/review", requirePermission("payment.manage"), validateBooking(reviewPaymentConfirmationSchema), reviewPaymentConfirmation);
