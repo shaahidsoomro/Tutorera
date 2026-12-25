@@ -20,7 +20,7 @@ try {
   if (!response.ok) throw new Error("Source configuration access failed");
   const rows = await response.json();
   const source = Object.fromEntries(rows.map((row) => { const item = row.envVar || row; return [item.key, item.value]; }));
-  const allowed = ["MONGO_URI", "JWT_SECRET", "RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET", "EMAIL_USER", "EMAIL_PASS", "RESEND", "GROQ_API_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "RAPID_GATEWAY_MERCHANT_ID", "RAPID_GATEWAY_CLIENT_SECRET", "RAPID_GATEWAY_WEBHOOK_SECRET", "GEONAMES_USERNAME"];
+  const allowed = ["MONGO_URI", "JWT_SECRET", "SENDPULSE_API_KEY", "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET", "EMAIL_USER", "GROQ_API_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "RAPID_GATEWAY_MERCHANT_ID", "RAPID_GATEWAY_CLIENT_SECRET", "RAPID_GATEWAY_WEBHOOK_SECRET", "GEONAMES_USERNAME"];
   const secrets = Object.fromEntries(allowed.filter((key) => source[key]).map((key) => [key, source[key]]));
   const missing = allowed.filter((key) => key !== "GEONAMES_USERNAME" && !secrets[key]);
   if (missing.length) throw new Error(`Required source settings missing: ${missing.join(", ")}`);

@@ -13,7 +13,7 @@
 
 ## Secrets and environment
 
-Configure all variables required by `src/config/env.ts` in the provider's secret manager: `MONGO_URI`, `JWT_SECRET`, `PORT`, `JWT_EXPIRES_IN`, `CLIENT_URL`, `RESEND_API_KEY`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `EMAIL_USER`, `EMAIL_PASS`, `RESEND`, `GROQ_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `RAPID_GATEWAY_MERCHANT_ID`, `RAPID_GATEWAY_WEBHOOK_SECRET`.
+Configure all variables required by `src/config/env.ts` in the provider's secret manager: `MONGO_URI`, `JWT_SECRET`, `PORT`, `JWT_EXPIRES_IN`, `CLIENT_URL`, `SENDPULSE_API_KEY`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `EMAIL_USER`, `GROQ_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `RAPID_GATEWAY_MERCHANT_ID`, `RAPID_GATEWAY_WEBHOOK_SECRET`.
 
 Never copy secret values into GitHub, Docker layers, or logs. Verify Atlas network rules and least-privilege credentials.
 

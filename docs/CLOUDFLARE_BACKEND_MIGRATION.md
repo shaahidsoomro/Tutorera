@@ -202,7 +202,7 @@ change, provider callback change or Render shutdown has occurred.
 
 The backend project now targets native Workers and SQLite-backed Durable Objects.
 There are no Container or Queue bindings, Docker build requirements or paid CPU
-limit overrides. Existing MongoDB data, Cloudinary file storage, Resend email and
+limit overrides. Existing MongoDB data, Cloudinary file storage, SendPulse email and
 Swich payments remain external. Those providers' own pricing is independent of
 Cloudflare. This is not a promise of unlimited free hosting.
 
@@ -308,14 +308,11 @@ Runtime secrets must be securely provisioned on the intended Worker:
 ~~~text
 MONGO_URI
 JWT_SECRET
-RESEND_API_KEY
-RESEND_WEBHOOK_SECRET
+SENDPULSE_API_KEY
 CLOUDINARY_CLOUD_NAME
 CLOUDINARY_API_KEY
 CLOUDINARY_API_SECRET
 EMAIL_USER
-EMAIL_PASS
-RESEND
 GROQ_API_KEY
 GOOGLE_CLIENT_ID
 GOOGLE_CLIENT_SECRET
@@ -340,7 +337,7 @@ npm run cf -- secret put MONGO_URI --env production
 
 The initial secret command may offer to create the missing Worker. Do not attach
 production routing or expose a working checkout until all required secrets,
-provider verification and sandbox/staging tests pass. Do not invent a Resend
+provider verification and sandbox/staging tests pass. Do not invent a payment
 webhook signing secret or change callback verification to get past startup.
 
 ## Live state last checked
@@ -377,7 +374,7 @@ webhook signing secret or change callback verification to get past startup.
    `NEXT_PUBLIC_API_URL=https://api.tutorera.ac.pk/api/v1` and
    `NEXT_PUBLIC_SOCKET_TRANSPORT=polling`; redeploy and verify critical pages.
    Runtime Wrangler vars alone do not replace inlined browser build variables.
-10. Coordinate Swich/Resend/OAuth callback updates and keep handling old pending
+10. Coordinate Swich/SendPulse/OAuth callback updates and keep handling old pending
     callbacks until reconciliation completes.
 11. Monitor errors, quota/CPU/memory, Mongo connections, scheduler failures, payment
     references and payout totals before retiring Render.
