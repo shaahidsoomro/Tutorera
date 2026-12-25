@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { contentSecurityPolicyHeader } from "./src/lib/security-headers";
 
 // Vercel sets VERCEL_ENV at build time: "production" for the production
 // deployment of the configured domain, "preview" for every PR / branch
@@ -56,22 +57,7 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: [
-          {
-            key: "Content-Security-Policy",
-            value: [
-              "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com",
-              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-              "font-src 'self' https://fonts.gstatic.com data:",
-              "img-src 'self' data: https: blob:",
-              "connect-src 'self' https://api.tutorera.ac.pk https://api.tutorera.com https://*.cloudinary.com https://www.google-analytics.com https://www.googletagmanager.com wss:",
-              "frame-src 'self' https://www.google.com https://accounts.google.com",
-              "base-uri 'self'",
-              "form-action 'self'",
-              "frame-ancestors 'none'",
-              "upgrade-insecure-requests",
-            ].join("; "),
-          },
+          contentSecurityPolicyHeader(),
         ],
       },
       ...nonCanonicalNoindex,

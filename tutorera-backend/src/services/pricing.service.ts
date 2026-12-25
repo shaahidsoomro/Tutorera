@@ -4,7 +4,7 @@ import FeeConfig from "../models/FeeConfig.model";
 import TaxConfig from "../models/TaxConfig.model";
 import { MARKETPLACE_FEES, calculateMarketplaceFees } from "../config/constants";
 import { convertAmount } from "./exchangeRate.service";
-import { roundMoney } from "../utils/money";
+import { roundMoney, roundToCurrency } from "../utils/money";
 
 export interface MarketplaceFeeQuote {
   subtotal: number;
@@ -69,10 +69,11 @@ export async function resolveMarketplaceFees(
     return quote;
   }
   const cap = config.maximumFee;
-  const charge = (rate: number) => roundMoney(Math.min(cap, Math.max(config.minimumFee, Math.round(amount * rate / 100))));
+  // Round to the currency's minor unit (whole units for PKR, cents for USD etc.).
+  const charge = (rate: number) => roundMoney(Math.min(cap, Math.max(config.minimumFee, roundToCurrency(amount * rate / 100, config.currency))));
   const studentFee = charge(config.studentFeePercent);
   const tutorFee = charge(config.tutorFeePercent);
-  const tax = roundMoney(Math.round(tutorFee * config.taxPercent / 100));
+  const tax = roundMoney(roundToCurrency(tutorFee * config.taxPercent / 100, config.currency));
   const tutorNet = roundMoney(amount - tutorFee - tax);
   if (tutorNet < 0) {
     throw Object.assign(new Error("Configured tutor fee and tax exceed the agreed amount."), { statusCode: 422 });

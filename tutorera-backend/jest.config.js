@@ -17,6 +17,8 @@ const UNIT_TEST_PATTERN = [
   "<rootDir>/src/tests/publicStatsPolice.test.ts",
   // Guardian booking chat access (models mocked)
   "<rootDir>/src/tests/chatGuardianBooking.test.ts",
+  // Payment totals aggregate (Booking model mocked)
+  "<rootDir>/src/tests/paymentSummary.test.ts",
   // Infrastructure Probe — all external deps are mocked
   "<rootDir>/src/tests/infrastructureProbe.test.ts",
 ];

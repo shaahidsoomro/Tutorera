@@ -17,6 +17,14 @@ const PAYMENT_TRANSITIONS: Record<string, string[]> = {
   refunded: [], chargeback: [],
 };
 
+// Aggregated server-side over every booking in scope (not just the loaded page).
+interface PaymentSummary {
+  totalBookings: number;
+  byStatus: Record<string, { count: number; totals: Record<string, { amount: number; platformFee: number }> }>;
+}
+
+const PAGE_SIZE = 50;
+
 interface Booking {
   _id: string;
   paymentConfirmationRequest?: { requestedBy: string; requestedAt: string; evidenceReference: string; note: string } | null;
@@ -41,6 +49,10 @@ function PaymentsContent() {
   const initialStatus = searchParams.get("status") || "all";
 
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [summary, setSummary] = useState<PaymentSummary | null>(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [listError, setListError] = useState("");
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"payments" | "payouts">("payments");
   const [statusFilter, setStatusFilter] = useState<string>(initialStatus);
@@ -55,12 +67,28 @@ function PaymentsContent() {
     if (s) setStatusFilter(s);
   }, [searchParams]);
 
+  const loadSummary = () =>
+    api.get("/admin/bookings/payment-summary")
+      .then(res => setSummary({ totalBookings: res.data.totalBookings ?? 0, byStatus: res.data.byStatus ?? {} }))
+      .catch(console.error);
+
+  useEffect(() => { void loadSummary(); }, []);
+
+  // A new filter starts from the first page.
+  useEffect(() => { setPage(1); }, [statusFilter, activeTab]);
+
   useEffect(() => {
-    api.get("/admin/bookings?limit=500")
-      .then(res => setBookings(res.data.bookings || []))
-      .catch(console.error)
+    const paymentFilter = activeTab === "payments" && statusFilter !== "all" ? `&paymentStatus=${encodeURIComponent(statusFilter)}` : "";
+    setLoading(true);
+    setListError("");
+    api.get(`/admin/bookings?limit=${PAGE_SIZE}&page=${page}${paymentFilter}`)
+      .then(res => {
+        setBookings(res.data.bookings || []);
+        setTotalPages(Math.max(1, Math.ceil((res.data.total || 0) / PAGE_SIZE)));
+      })
+      .catch(() => setListError("Failed to load bookings."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [page, statusFilter, activeTab]);
 
   const updatePayment = async (id: string, paymentStatus: string) => {
     setUpdating(id);
@@ -81,6 +109,7 @@ function PaymentsContent() {
       }
       setBookings(prev => prev.map(b => b._id === id ? { ...b, paymentStatus } : b));
       setSelectedStatus(prev => { const next = { ...prev }; delete next[id]; return next; });
+      void loadSummary();
       showSuccess("Payment status updated.");
     } catch {
       showError("Update failed.");
@@ -98,6 +127,7 @@ function PaymentsContent() {
       });
       const updated = res.data.booking;
       setBookings(prev => prev.map(b => b._id === id ? { ...b, paymentStatus: updated?.paymentStatus ?? b.paymentStatus, paymentConfirmationRequest: null } : b));
+      void loadSummary();
       showSuccess(decision === "approve" ? "Payment confirmed by second reviewer." : "Confirmation rejected.");
     } catch {
       showError("Review failed. Another finance user may need to review, or the confirmation changed.");
@@ -106,13 +136,17 @@ function PaymentsContent() {
     }
   };
 
-  // Summary stats
-  const formatTotals = (items: Booking[], amount: (booking: Booking) => number) => Object.entries(items.reduce((totals, booking) => {
-    const currency = booking.currency || "USD";
-    totals[currency] = (totals[currency] || 0) + amount(booking);
-    return totals;
-  }, {} as Record<string, number>)).map(([currency, value]) => displayAmount(value, currency)).join(" · ") || "—";
-  const confirmedBookings = bookings.filter(b => b.paymentStatus === "confirmed");
+  // Summary stats come from the server aggregate, so they cover every booking.
+  const statusTotals = (statuses: string[], field: "amount" | "platformFee") => {
+    const totals: Record<string, number> = {};
+    for (const s of statuses) {
+      for (const [currency, t] of Object.entries(summary?.byStatus[s]?.totals ?? {})) {
+        totals[currency] = (totals[currency] || 0) + t[field];
+      }
+    }
+    return Object.entries(totals).map(([currency, value]) => displayAmount(value, currency)).join(" · ") || "—";
+  };
+  const statusCount = (status: string) => status === "all" ? (summary?.totalBookings ?? 0) : (summary?.byStatus[status]?.count ?? 0);
 
   return (
     <div style={{ padding: '1.75rem 2rem', maxWidth: '100%', overflowX: 'hidden' }}>
@@ -134,9 +168,9 @@ function PaymentsContent() {
       {/* Summary Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
         {[
-          { label: "Total Confirmed",  value: formatTotals(confirmedBookings, b => b.amount), icon: <CheckCircle size={20} color={STATUS_COLORS.success.color} />, bg: STATUS_COLORS.success.bg },
-          { label: "Pending Payments", value: formatTotals(bookings.filter(b => b.paymentStatus === "pending"), b => b.amount), icon: <Clock size={20} color={STATUS_COLORS.warning.color} />, bg: STATUS_COLORS.warning.bg },
-          { label: "Platform Revenue", value: formatTotals(confirmedBookings, b => b.platformFee || 0), icon: <AlertCircle size={20} color={C.accent} />, bg: UI_COLORS.accentLight },
+          { label: "Total Confirmed",  value: statusTotals(["confirmed"], "amount"), icon: <CheckCircle size={20} color={STATUS_COLORS.success.color} />, bg: STATUS_COLORS.success.bg },
+          { label: "Pending Payments", value: statusTotals(["pending"], "amount"), icon: <Clock size={20} color={STATUS_COLORS.warning.color} />, bg: STATUS_COLORS.warning.bg },
+          { label: "Platform Revenue", value: statusTotals(["confirmed"], "platformFee"), icon: <AlertCircle size={20} color={C.accent} />, bg: UI_COLORS.accentLight },
         ].map(card => (
           <div key={card.label} style={{ backgroundColor: UI_COLORS.surface, borderRadius: '0.75rem', padding: '1.25rem', border: `1px solid ${UI_COLORS.border}`, display: 'flex', gap: '1rem', alignItems: 'center' }}>
             <div style={{ width: '40px', height: '40px', backgroundColor: card.bg, borderRadius: '0.625rem', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -171,7 +205,7 @@ function PaymentsContent() {
           <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
             {["all", "pending", "failed", "confirmed", "disputed", "refunded"].map(status => {
               const active = statusFilter === status;
-              const count = status === "all" ? bookings.length : bookings.filter(b => b.paymentStatus === status).length;
+              const count = statusCount(status);
               return (
                 <button
                   key={status}
@@ -201,6 +235,8 @@ function PaymentsContent() {
           <div style={{ width: '36px', height: '36px', border: `3px solid ${C.accent}`, borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto' }} />
           <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
         </div>
+      ) : listError ? (
+        <div style={{ textAlign: 'center', padding: '3rem', color: STATUS_COLORS.danger.color }}>{listError}</div>
       ) : bookings.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '3rem', color: C.gray500 }}>
           <p style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>💳</p>
@@ -208,7 +244,7 @@ function PaymentsContent() {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {bookings.filter(b => activeTab !== "payments" || statusFilter === "all" || b.paymentStatus === statusFilter).map(booking => {
+          {bookings.map(booking => {
             const platformFee = booking.platformFee || 0;
             const tutorPayout = booking.tutorPayout || 0;
             const curr = booking.currency || "USD";
@@ -356,6 +392,20 @@ function PaymentsContent() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {!loading && !listError && totalPages > 1 && (
+        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '1rem', marginTop: '1.5rem' }}>
+          <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1}
+            style={{ padding: '0.4rem 1rem', borderRadius: '0.5rem', border: `1px solid ${UI_COLORS.border}`, background: UI_COLORS.surface, cursor: page <= 1 ? 'not-allowed' : 'pointer', opacity: page <= 1 ? 0.5 : 1 }}>
+            Previous
+          </button>
+          <span style={{ fontSize: '0.85rem', color: TEXT_COLORS.muted }}>Page {page} of {totalPages}</span>
+          <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages}
+            style={{ padding: '0.4rem 1rem', borderRadius: '0.5rem', border: `1px solid ${UI_COLORS.border}`, background: UI_COLORS.surface, cursor: page >= totalPages ? 'not-allowed' : 'pointer', opacity: page >= totalPages ? 0.5 : 1 }}>
+            Next
+          </button>
         </div>
       )}
     </div>
