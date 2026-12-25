@@ -35,30 +35,36 @@ export async function commitSubjectDecision(input: {
         throw new SubjectDecisionError("Application changed. Reload before reviewing.", 409);
       const previousStatus = entry.status;
       const options = { session, skipAudit: true };
+      // Automatic approvals are recorded as the system acting, not as the admin whose degree
+      // approval triggered them; that admin stays visible as triggeredBy.
+      const automated = input.action === "approve" && input.reason.trim() === AUTO_APPROVAL_REASON;
+      const recordedActor = automated ? { id: undefined as string | undefined, name: AUTO_APPROVAL_ACTOR } : input.actor;
+      const triggeredBy = automated ? { id: input.actor.id, name: input.actor.name } : undefined;
       const result = input.action === "approve"
-        ? await approveSubjectEligibility(profile, input.subject, input.levels, input.actor, input.reason, options)
+        ? await approveSubjectEligibility(profile, input.subject, input.levels, recordedActor, input.reason, options)
         : input.action === "reject"
           ? await rejectSubjectEligibility(profile, input.subject, input.reason, input.actor, options)
           : await revokeSubjectEligibility(profile, input.subject, input.reason, input.actor, options);
       if (!result.success) throw new SubjectDecisionError(result.message, 422);
       await profile.save({ session, validateModifiedOnly: true });
       const flaggedBookings = "flaggedBookings" in result ? result.flaggedBookings : undefined;
-      await AuditLog.create([{ action: `subject_eligibility_${entry.status}`, actor: input.actor.name,
-        actorId: input.actor.id, entity: "TutorProfile", targetId: profile._id.toString(), targetName: profile.fullName,
+      await AuditLog.create([{ action: `subject_eligibility_${entry.status}`, actor: recordedActor.name,
+        actorId: recordedActor.id, entity: "TutorProfile", targetId: profile._id.toString(), targetName: profile.fullName,
         metadata: { subject: entry.subject, previousStatus, status: entry.status, levels: entry.levels,
-          reason: input.reason.trim(), automated: input.reason.trim() === AUTO_APPROVAL_REASON || undefined, flaggedBookings, qualificationIndex: entry.qualificationIndex,
+          reason: input.reason.trim(), ...(automated ? { automated: true, actorType: "system", triggeredBy } : {}), flaggedBookings, qualificationIndex: entry.qualificationIndex,
           ruleId: entry.eligibilityRuleRef?.toString() } }], { session });
       await TutorApplicationStatusHistory.create([{ tutor: profile.user, tutorProfile: profile._id,
-        actor: input.actor.name, actorId: input.actor.id, actorRole: "admin", isPublic: false,
+        actor: recordedActor.name, actorId: recordedActor.id, actorRole: automated ? "system" : "admin", isPublic: false,
         event: input.action === "approve" ? "SUBJECT_ELIGIBILITY_APPROVED" : input.action === "reject" ? "SUBJECT_ELIGIBILITY_REJECTED" : "SUBJECT_ELIGIBILITY_REVOKED",
         statusBefore: previousStatus, statusAfter: entry.status,
-        message: `${entry.subject} subject eligibility ${entry.status}${input.reason.trim() ? `: ${input.reason.trim()}` : ""}` }], { session });
+        message: `${entry.subject} subject eligibility ${entry.status}${input.reason.trim() ? `: ${input.reason.trim()}` : ""}${triggeredBy ? ` (triggered by ${triggeredBy.name})` : ""}` }], { session });
       return { profile, flaggedBookings };
     });
   } finally { await session.endSession(); }
 }
 
 export { AUTO_APPROVAL_REASON };
+export const AUTO_APPROVAL_ACTOR = "system:auto-subject-approval";
 
 /**
  * Approving a qualification approves the tutor's pending subjects that the

@@ -114,6 +114,29 @@ describe("auto-approval on qualification approval", () => {
     expect(saved.approvedSubjects).toContain("Physics");
   });
 
+  it("records automatic approvals as the system actor, keeping the triggering admin as triggeredBy", async () => {
+    const { profileId, actor } = await autoFixture(["O-Level"]);
+    await autoApproveEligibleSubjects(profileId, actor);
+    const audit = (await AuditLog.findOne({ action: "subject_eligibility_approved" }).lean())!;
+    expect(audit.actor).toBe("system:auto-subject-approval");
+    expect(audit.actorId).toBeUndefined();
+    expect(audit.metadata).toMatchObject({ automated: true, actorType: "system", triggeredBy: { id: actor.id, name: actor.name } });
+    const history = (await TutorApplicationStatusHistory.findOne({ event: "SUBJECT_ELIGIBILITY_APPROVED" }).lean())!;
+    expect(history.actorRole).toBe("system");
+    expect(history.actor).toBe("system:auto-subject-approval");
+    expect(history.message).toContain(`triggered by ${actor.name}`);
+    expect((await TutorProfile.findById(profileId))!.subjectEligibility![0].reviewedBy).toBeUndefined();
+  });
+
+  it("keeps the human actor on manual approvals", async () => {
+    const input = await fixture();
+    await commitSubjectDecision(input);
+    const audit = (await AuditLog.findOne({ action: "subject_eligibility_approved" }).lean())!;
+    expect(audit.actor).toBe("Reviewer");
+    expect(audit.actorId).toBe(input.actor.id);
+    expect((audit.metadata as any).automated).toBeUndefined();
+  });
+
   it("does nothing when the tutor declared no valid teaching levels", async () => {
     const { profileId, actor } = await autoFixture([]);
     const result = await autoApproveEligibleSubjects(profileId, actor);
