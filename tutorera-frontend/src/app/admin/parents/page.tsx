@@ -60,7 +60,9 @@ export default function ParentsDirectoryPage() {
     fetchParents();
   }, [page]);
 
-  const totalParents = parents.length;
+  // The summary counts every parent across all pages; the rows are only the current page.
+  const summaryTotal = Object.values(summary).reduce((acc, n) => acc + (n || 0), 0);
+  const totalParents = summaryTotal || parents.length;
   const totalLearners = parents.reduce((acc, p) => acc + (p.linkedLearners || 0), 0);
   const learnerLinkedCount = summary.LEARNER_LINKED || parents.filter(p => p.phase === "LEARNER_LINKED").length;
   const consentRequiredCount = parents.filter(p => p.approvalRequiredForBookings).length;

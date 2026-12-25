@@ -1,4 +1,5 @@
 import { Response } from "express";
+import { getPaymentSummary } from "../services/paymentSummary.service";
 import { AuthRequest } from "../types";
 import TutorProfile from "../models/TutorProfile.model";
 import StudentProfile from "../models/StudentProfile.model";
@@ -624,13 +625,15 @@ export const toggleUserStatus = async (req: AuthRequest, res: Response): Promise
 // @route   GET /api/admin/bookings
 // @access  Private (admin)
 export const getAllBookings = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { status, page = "1", limit = "20" } = req.query;
+  const { status, paymentStatus, page = "1", limit = "20" } = req.query;
   const filter: Record<string, unknown> = {};
   // enforceCountryScope has already validated the selected scope. Apply it to
   // both the count and result queries so country administrators cannot receive
   // bookings from markets outside their assigned scope.
   if (req.countryScopeCode) filter.countryCode = req.countryScopeCode;
   if (status) filter.status = status;
+  // Only plain strings: a query-string object would become a Mongo operator.
+  if (typeof paymentStatus === "string" && paymentStatus && paymentStatus !== "all") filter.paymentStatus = paymentStatus;
 
   const pageNum = Math.max(1, parseInt(page as string) || 1);
   const limitNum = Math.min(100, Math.max(1, parseInt(limit as string) || 20));
@@ -646,7 +649,17 @@ export const getAllBookings = async (req: AuthRequest, res: Response): Promise<v
     // Avoid applying schema defaults to missing historical financial fields.
     .lean();
 
-  res.status(200).json({ success: true, total, page: pageNum, bookings });
+  res.status(200).json({ success: true, total, page: pageNum, pages: Math.ceil(total / limitNum), bookings });
+};
+
+// @desc    Payment totals across ALL bookings in the admin's scope (audit F-d)
+// @route   GET /api/admin/bookings/payment-summary
+// @access  Private (admin, payment.read)
+export const getBookingPaymentSummary = async (req: AuthRequest, res: Response): Promise<void> => {
+  const scope: Record<string, unknown> = {};
+  if (req.countryScopeCode) scope.countryCode = req.countryScopeCode;
+  const summary = await getPaymentSummary(scope);
+  res.status(200).json({ success: true, ...summary });
 };
 
 // Confirmation must match a successful gateway settlement recorded for this

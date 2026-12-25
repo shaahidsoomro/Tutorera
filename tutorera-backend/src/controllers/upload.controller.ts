@@ -21,6 +21,30 @@ const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const DOCUMENT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 const VIDEO_TYPES = ["video/mp4"];
 
+/**
+ * The review queue is how admins discover pending documents. Retry transient failures, and if it
+ * still cannot sync, leave an audit trail (and an error log) so the gap is visible and recoverable
+ * by re-running the sync, rather than silently leaving documents pending with no queue item.
+ */
+export async function syncReviewQueueWithRetry(profileId: string, actorId: string, attempts = 3): Promise<boolean> {
+  let lastError: unknown;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      await syncReviewQueueForProfile(profileId);
+      return true;
+    } catch (err) {
+      lastError = err;
+      console.error(`Review queue sync failed after upload (attempt ${i}/${attempts}):`, err);
+      if (i < attempts) await new Promise((r) => setTimeout(r, 200 * i));
+    }
+  }
+  await logAudit({
+    action: "review_queue_sync_failed", actor: "System", actorId, entity: "TutorProfile", targetId: profileId,
+    metadata: { attempts, error: lastError instanceof Error ? lastError.message : String(lastError) },
+  });
+  return false;
+}
+
 /** Read an uploaded file from disk (multer now uses disk storage, not memory). */
 function fileBuffer(file: Express.Multer.File): Buffer {
   return readFileSync(file.path);
@@ -297,6 +321,11 @@ export const uploadVerificationDocs = async (
   await flagPendingQualificationBookings(updated);
   // Re-verification campaign (audit T1): required/overdue -> submitted once the requested evidence is on file.
   await safeMarkReverificationSubmitted(updated._id);
+  // Queue the documents for admin review before any email/notification work, so a failure in
+  // those cannot leave documents "pending" with no review-queue item.
+  if (resubmittedDocs.length > 0) {
+    await syncReviewQueueWithRetry(updated._id.toString(), String(req.user?._id));
+  }
 
   if (resubmittedDocs.length > 0) {
     const tutorUser = await User.findById(req.user?._id).select("name email applicationId");
@@ -358,13 +387,6 @@ export const uploadVerificationDocs = async (
             type: "verification", link: "/tutor/application-status",
           });
         }
-        
-        await syncReviewQueueForProfile(updated._id.toString()).catch(async (err) => {
-          console.error("Review queue sync failed after upload, retrying directly:", err);
-          // Fallback: create review queue entries directly so documents aren't
-          // left pending with no queue item (T8 fix).
-          try { await syncReviewQueueForProfile(updated._id.toString()); } catch { /* last resort */ }
-        });
       } catch (postUploadErr) {
         console.error("Failed to execute post-upload operations (emails/logs/notifications):", postUploadErr);
         // Continue despite post-upload errors - documents are already saved
@@ -379,12 +401,10 @@ export const uploadVerificationDocs = async (
     });
   } catch (error) {
     console.error("Document upload error:", error);
-    const errMsg = error instanceof Error ? error.message : "Failed to upload documents. Please try again.";
-    res.status(500).json({
-      success: false,
-      message: errMsg,
-      error: process.env.NODE_ENV === "development" ? String(error) : undefined,
-    });
+    // Internal details never go to the client; the error is already logged above.
+    const uploaded = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
+    if (uploaded) Object.values(uploaded).flat().forEach((f) => cleanupFile(f));
+    res.status(500).json({ success: false, message: "Failed to upload documents. Please try again." });
   }
 };
 

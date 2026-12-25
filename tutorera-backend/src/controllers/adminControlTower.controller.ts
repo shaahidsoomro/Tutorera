@@ -10,7 +10,6 @@ import Booking from "../models/Booking.model";
 import TutorProfile from "../models/TutorProfile.model";
 import User from "../models/User.model";
 import SafetyCase from "../models/SafetyCase.model";
-import Counter from "../models/Counter.model";
 import AccountEnforcement from "../models/AccountEnforcement.model";
 import FeeConfig from "../models/FeeConfig.model";
 import MarketConfig from "../models/MarketConfig.model";
@@ -30,6 +29,11 @@ import ScheduledJobRun from "../models/ScheduledJobRun.model";
 import { JOB_SCHEDULES } from "../config/scheduledJobs";
 import { countStaleCheckoutHolds } from "../services/staleCheckoutHolds.service";
 import { sumMoney, roundMoney } from "../utils/money";
+import {
+  SAFETY_CATEGORIES, SAFETY_SEVERITIES, SAFETY_STATUSES, SAFETY_STATUS_TRANSITIONS, isObjectIdString,
+  loadScopedSafetyCase, nextSafetyCaseId, scopedReportedUserIds, withSlaView,
+} from "../services/safetyCaseWorkflow.service";
+import { SAFETY_CASE_ACTIVE_STATUSES, SAFETY_CASE_SLA_HOURS, computeSafetyCaseSlaDueAt } from "../config/safetyCaseSla";
 
 // ─── 1. Control Tower Operational Pulse & Action Triage ───────────────────────
 
@@ -512,92 +516,125 @@ export const getSystemHealth = async (req: AuthRequest, res: Response): Promise<
 // ─── 6. Trust & Safety Cases ─────────────────────────────────────────────────
 
 export const listSafetyCases = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { status, severity, category } = req.query;
+  const { status, severity, category, caseType, assignedOfficer, overdue } = req.query;
   const filter: Record<string, unknown> = {};
-  if (typeof status === "string") filter.status = status;
-  if (typeof severity === "string") filter.severity = severity;
-  if (typeof category === "string") filter.category = category;
+  // Only plain, allow-listed strings reach the query: array/object query values
+  // (?status[$ne]=x) are ignored rather than interpreted as Mongo operators.
+  if (typeof status === "string" && (SAFETY_STATUSES as readonly string[]).includes(status)) filter.status = status;
+  if (typeof severity === "string" && (SAFETY_SEVERITIES as readonly string[]).includes(severity)) filter.severity = severity;
+  if (typeof category === "string" && (SAFETY_CATEGORIES as readonly string[]).includes(category)) filter.category = category;
+  if (caseType === "billing_dispute") filter.caseType = "billing_dispute";
+  if (caseType === "safety") filter.caseType = { $exists: false };
+  if (assignedOfficer === "me" && req.user?._id) filter.assignedOfficer = req.user._id;
+  else if (isObjectIdString(assignedOfficer)) filter.assignedOfficer = new mongoose.Types.ObjectId(assignedOfficer);
 
-  const cases = await SafetyCase.find(filter)
-    .populate("reporter", "name email avatar")
-    .populate("reportedUser", "name email avatar role")
-    .populate("assignedOfficer", "name")
-    .sort("-createdAt")
-    .limit(100)
-    .lean();
-
-  res.json({ success: true, cases });
-};
-
-export const createSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
-  const year = new Date().getFullYear();
-  const counter = await Counter.findOneAndUpdate(
-    { _id: `safety-case-${year}` },
-    { $inc: { seq: 1 } },
-    { upsert: true, new: true },
-  );
-  const caseId = `CASE-${year}-${String(counter.seq).padStart(4, "0")}`;
-
-  try {
-    await SafetyCase.create({
-      caseId,
-      reporter: req.user?._id,
-      reportedUser: req.body.reportedUserId,
-      booking: req.body.bookingId,
-      request: req.body.requestId,
-      category: req.body.category,
-      severity: req.body.severity || "medium",
-      evidence: req.body.evidence || [],
-      internalNotes: req.body.initialNote
-        ? [{ author: req.user?._id, text: req.body.initialNote, createdAt: new Date() }]
-        : [],
-    });
-  } catch (error: any) {
-    if (error.code === 11000) {
-      // Extremely rare: counter advanced but create collided. Retry once.
-      const next = await Counter.findOneAndUpdate(
-        { _id: `safety-case-${year}` },
-        { $inc: { seq: 1 } },
-        { new: true },
-      );
-      if (!next) {
-        res.status(500).json({ success: false, message: "Failed to create safety case. Please retry." });
-        return;
-      }
-      const retryId = `CASE-${year}-${String(next.seq).padStart(4, "0")}`;
-      await SafetyCase.create({
-        caseId: retryId,
-        reporter: req.user?._id,
-        reportedUser: req.body.reportedUserId,
-        booking: req.body.bookingId,
-        request: req.body.requestId,
-        category: req.body.category,
-        severity: req.body.severity || "medium",
-        evidence: req.body.evidence || [],
-        internalNotes: req.body.initialNote
-          ? [{ author: req.user?._id, text: req.body.initialNote, createdAt: new Date() }]
-          : [],
-      });
-      const newCase = await SafetyCase.findOne({ caseId: retryId });
-      res.status(201).json({ success: true, case: newCase });
-      return;
-    }
-    throw error;
+  const now = new Date();
+  if (overdue === "true") {
+    // Overdue = still awaiting a decision and past its target. Legacy rows without slaDueAt are derived below.
+    const legacyCutoffs = (["critical", "high", "medium", "low"] as const).map((sev) => ({
+      slaDueAt: { $exists: false }, caseType: { $exists: false }, severity: sev,
+      createdAt: { $lt: new Date(now.getTime() - SAFETY_CASE_SLA_HOURS[sev] * 3_600_000) },
+    }));
+    filter.status = filter.status && (SAFETY_CASE_ACTIVE_STATUSES as readonly string[]).includes(filter.status as string)
+      ? filter.status : { $in: [...SAFETY_CASE_ACTIVE_STATUSES] };
+    filter.$or = [{ slaDueAt: { $lt: now } }, ...legacyCutoffs];
   }
 
-  const newCase = await SafetyCase.findOne({ caseId });
-  res.status(201).json({ success: true, case: newCase });
+  const pageNum = Math.max(1, parseInt(String(req.query.page ?? "1"), 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? "100"), 10) || 100));
+
+  if (req.countryScopeCode) {
+    filter.reportedUser = { $in: await scopedReportedUserIds(req.countryScopeCode) };
+  }
+
+  const [total, cases] = await Promise.all([
+    SafetyCase.countDocuments(filter),
+    SafetyCase.find(filter)
+      .populate("reporter", "name email avatar")
+      .populate("reportedUser", "name email avatar role")
+      .populate("assignedOfficer", "name")
+      .sort("-createdAt")
+      .skip((pageNum - 1) * limitNum)
+      .limit(limitNum)
+      .lean(),
+  ]);
+
+  const withSla = cases.map((c) => withSlaView(c as any, now));
+  res.json({
+    success: true,
+    cases: withSla,
+    overdueCount: withSla.filter((c) => c.slaOverdue).length,
+    pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) },
+  });
+};
+
+const cleanText = (value: unknown, max: number): string | undefined =>
+  typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined;
+
+export const createSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
+  const body = req.body ?? {};
+  const bad = (code: string, message: string) => res.status(400).json({ success: false, code, message });
+
+  if (!isObjectIdString(body.reportedUserId)) { bad("INVALID_REPORTED_USER", "reportedUserId must be a valid user id."); return; }
+  if (typeof body.category !== "string" || !(SAFETY_CATEGORIES as readonly string[]).includes(body.category)) {
+    bad("INVALID_CATEGORY", `category must be one of: ${SAFETY_CATEGORIES.join(", ")}.`); return;
+  }
+  const severity = body.severity === undefined ? "medium" : body.severity;
+  if (typeof severity !== "string" || !(SAFETY_SEVERITIES as readonly string[]).includes(severity)) {
+    bad("INVALID_SEVERITY", `severity must be one of: ${SAFETY_SEVERITIES.join(", ")}.`); return;
+  }
+  for (const key of ["bookingId", "requestId"] as const) {
+    if (body[key] !== undefined && body[key] !== null && !isObjectIdString(body[key])) { bad("INVALID_REFERENCE", `${key} must be a valid id.`); return; }
+  }
+  if (body.evidence !== undefined && !Array.isArray(body.evidence)) { bad("INVALID_EVIDENCE", "evidence must be an array."); return; }
+  const evidence = (body.evidence ?? []).slice(0, 20).map((e: any) => ({
+    type: cleanText(e?.type, 40) ?? "message", url: cleanText(e?.url, 2000), note: cleanText(e?.note, 2000), submittedAt: new Date(),
+  }));
+  if (body.initialNote !== undefined && typeof body.initialNote !== "string") { bad("INVALID_NOTE", "initialNote must be text."); return; }
+
+  const reported = await User.findById(body.reportedUserId).select("countryCode").lean();
+  const outOfScope = req.countryScopeCode && String(reported?.countryCode || "").toUpperCase() !== req.countryScopeCode;
+  if (!reported || outOfScope) { res.status(404).json({ success: false, message: "Reported user not found" }); return; }
+
+  const now = new Date();
+  const initialNote = cleanText(body.initialNote, 4000);
+  const doc: Record<string, unknown> = {
+    reporter: req.user?._id,
+    reportedUser: body.reportedUserId,
+    booking: body.bookingId || undefined,
+    request: body.requestId || undefined,
+    category: body.category,
+    severity,
+    evidence,
+    slaDueAt: computeSafetyCaseSlaDueAt(severity, body.category, now),
+    internalNotes: initialNote ? [{ author: req.user?._id, text: initialNote, createdAt: now }] : [],
+  };
+
+  let created = null;
+  // The counter is atomic, so a duplicate caseId can only come from a stale counter
+  // (e.g. restored database). Take the next number and retry rather than failing.
+  for (let attempt = 0; attempt < 3 && !created; attempt++) {
+    const caseId = await nextSafetyCaseId(now);
+    try {
+      created = await SafetyCase.create({ caseId, ...doc });
+    } catch (error: any) {
+      if (error?.code !== 11000 || attempt === 2) throw error;
+    }
+  }
+
+  await logAudit({
+    action: "safety_case_created", actor: req.user?.name ?? "admin", actorId: req.user?._id?.toString(),
+    entity: "SafetyCase", targetId: created!._id.toString(),
+    metadata: { caseId: created!.caseId, category: body.category, severity, slaDueAt: doc.slaDueAt },
+  });
+  res.status(201).json({ success: true, case: withSlaView(created!.toObject() as any, now) });
 };
 
 export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { id } = req.params;
   const { actionTaken, resolutionSummary, paymentAction } = req.body;
 
-  const safetyCase = await SafetyCase.findById(id).populate("booking");
-  if (!safetyCase) {
-    res.status(404).json({ success: false, message: "Safety case not found" });
-    return;
-  }
+  const safetyCase = await loadScopedSafetyCase(req, res, true);
+  if (!safetyCase) return;
 
   if (safetyCase.caseType === "billing_dispute") {
     res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
@@ -713,128 +750,126 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
 
 // @desc    Assign a safety case to an officer
 // @route   PATCH /api/admin/safety/cases/:id/assign
-// @access  Private (admin, safety.manage)
+// @access  Private (admin, safety.update)
 export const assignSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { id } = req.params;
-  const { assignedOfficerId } = req.body;
+  const { assignedOfficerId } = req.body ?? {};
 
-  const safetyCase = await SafetyCase.findById(id);
-  if (!safetyCase) {
-    res.status(404).json({ success: false, message: "Safety case not found" });
-    return;
-  }
+  const safetyCase = await loadScopedSafetyCase(req, res);
+  if (!safetyCase) return;
 
   if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
-    res.status(409).json({
-      success: false,
-      message: `Safety case already ${safetyCase.status} — cannot assign.`,
-    });
+    res.status(409).json({ success: false, message: `Safety case already ${safetyCase.status} — cannot assign.` });
     return;
   }
+  const previousOfficer = safetyCase.assignedOfficer?.toString();
 
-  if (!assignedOfficerId) {
+  if (assignedOfficerId === undefined || assignedOfficerId === null || assignedOfficerId === "") {
     safetyCase.assignedOfficer = undefined;
     await safetyCase.save({ validateBeforeSave: false });
     await logAudit({
-      action: "safety_case_unassigned",
-      actor: req.user?.name ?? "admin",
-      actorId: req.user?._id?.toString(),
-      entity: "SafetyCase",
-      targetId: safetyCase._id.toString(),
+      action: "safety_case_unassigned", actor: req.user?.name ?? "admin", actorId: req.user?._id?.toString(),
+      entity: "SafetyCase", targetId: safetyCase._id.toString(), metadata: { previousOfficer },
     });
     res.json({ success: true, message: "Safety case unassigned." });
     return;
   }
 
-  safetyCase.assignedOfficer = new mongoose.Types.ObjectId(assignedOfficerId);
+  if (!isObjectIdString(assignedOfficerId)) {
+    res.status(400).json({ success: false, code: "INVALID_OFFICER", message: "assignedOfficerId must be a valid user id." });
+    return;
+  }
+  const officer = await User.findOne({ _id: assignedOfficerId, role: "admin", isActive: true }).select("name adminRole adminPermissions allowedCountryCodes");
+  if (!officer || !hasPermission(officer.adminRole, officer.adminPermissions || [], "safety.update")) {
+    res.status(400).json({ success: false, code: "INELIGIBLE_OFFICER", message: "The selected user cannot be assigned safety cases." });
+    return;
+  }
+  // A country administrator may only hand cases to officers who cover that country.
+  if (req.countryScopeCode && officer.adminRole === "country_admin" &&
+      !(officer.allowedCountryCodes || []).map((c) => c.toUpperCase()).includes(req.countryScopeCode)) {
+    res.status(400).json({ success: false, code: "INELIGIBLE_OFFICER", message: "The selected officer does not cover this country." });
+    return;
+  }
+
+  safetyCase.assignedOfficer = officer._id as mongoose.Types.ObjectId;
   await safetyCase.save({ validateBeforeSave: false });
   await logAudit({
-    action: "safety_case_assigned",
-    actor: req.user?.name ?? "admin",
-    actorId: req.user?._id?.toString(),
-    entity: "SafetyCase",
-    targetId: safetyCase._id.toString(),
-    metadata: { assignedOfficerId },
+    action: "safety_case_assigned", actor: req.user?.name ?? "admin", actorId: req.user?._id?.toString(),
+    entity: "SafetyCase", targetId: safetyCase._id.toString(),
+    metadata: { assignedOfficerId, previousOfficer },
   });
   res.json({ success: true, message: "Safety case assigned." });
 };
 
 // @desc    Add an internal note to a safety case
 // @route   POST /api/admin/safety/cases/:id/notes
-// @access  Private (admin, safety.manage)
+// @access  Private (admin, safety.update)
 export const addSafetyCaseNote = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { id } = req.params;
-  const { text } = req.body;
-
-  const safetyCase = await SafetyCase.findById(id);
-  if (!safetyCase) {
-    res.status(404).json({ success: false, message: "Safety case not found" });
+  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  if (!text || text.length > 4000) {
+    res.status(400).json({ success: false, message: "Note text is required (max 4000 characters)." });
     return;
   }
 
-  if (!text || text.trim().length < 1) {
-    res.status(400).json({ success: false, message: "Note text is required." });
-    return;
-  }
+  const safetyCase = await loadScopedSafetyCase(req, res);
+  if (!safetyCase) return;
 
-  safetyCase.internalNotes.push({
-    author: new mongoose.Types.ObjectId(req.user?._id),
-    text: text.trim(),
-    createdAt: new Date(),
-  });
+  safetyCase.internalNotes.push({ author: new mongoose.Types.ObjectId(req.user?._id), text, createdAt: new Date() });
   await safetyCase.save({ validateBeforeSave: false });
   await logAudit({
-    action: "safety_case_note_added",
-    actor: req.user?.name ?? "admin",
-    actorId: req.user?._id?.toString(),
-    entity: "SafetyCase",
-    targetId: safetyCase._id.toString(),
-    metadata: { notePreview: text.trim().slice(0, 80) },
+    action: "safety_case_note_added", actor: req.user?.name ?? "admin", actorId: req.user?._id?.toString(),
+    entity: "SafetyCase", targetId: safetyCase._id.toString(), metadata: { notePreview: text.slice(0, 80) },
   });
   res.json({ success: true, message: "Note added." });
 };
 
-// @desc    Update safety case status
+// @desc    Update safety case status (investigation workflow only)
 // @route   PATCH /api/admin/safety/cases/:id/status
-// @access  Private (admin, safety.manage)
+// @access  Private (admin, safety.update)
+// Closing a case (resolved / dismissed) is not possible here: those need a documented
+// outcome and the stronger safety.resolve permission (resolve / dismiss endpoints).
 export const updateSafetyCaseStatus = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { id } = req.params;
-  const { status } = req.body;
-
-  const validStatuses = ["open", "under_investigation", "action_taken", "dismissed"] as const;
-  if (!validStatuses.includes(status as any)) {
-    res.status(400).json({ success: false, message: `Invalid status. Must be one of: ${validStatuses.join(", ")}.` });
+  const status = req.body?.status;
+  if (status === "dismissed" || status === "resolved") {
+    res.status(400).json({ success: false, code: "USE_CLOSING_ENDPOINT",
+      message: `Use the ${status === "dismissed" ? "dismiss" : "resolve"} endpoint to close a case.` });
+    return;
+  }
+  if (typeof status !== "string" || !["open", "under_investigation", "action_taken"].includes(status)) {
+    res.status(400).json({ success: false, message: "Invalid status. Must be one of: open, under_investigation, action_taken." });
     return;
   }
 
-  const safetyCase = await SafetyCase.findById(id);
-  if (!safetyCase) {
-    res.status(404).json({ success: false, message: "Safety case not found" });
-    return;
-  }
+  const safetyCase = await loadScopedSafetyCase(req, res);
+  if (!safetyCase) return;
 
-  if (safetyCase.caseType === "billing_dispute" && ["action_taken", "dismissed"].includes(status)) {
+  if (safetyCase.caseType === "billing_dispute" && status === "action_taken") {
     res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
     return;
   }
-
   if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
-    res.status(409).json({
-      success: false,
-      message: `Safety case already ${safetyCase.status} — status cannot be changed.`,
-    });
+    res.status(409).json({ success: false, message: `Safety case already ${safetyCase.status} — status cannot be changed.` });
     return;
   }
 
-  safetyCase.status = status;
-  await safetyCase.save({ validateBeforeSave: false });
+  const previousStatus = safetyCase.status;
+  if (!(SAFETY_STATUS_TRANSITIONS[previousStatus] ?? []).includes(status)) {
+    res.status(409).json({ success: false, code: "INVALID_TRANSITION",
+      message: `Cannot move a case from ${previousStatus} to ${status}.` });
+    return;
+  }
+
+  // Taking a case under investigation needs an owner: default to the acting officer.
+  const set: Record<string, unknown> = { status };
+  if (status === "under_investigation" && !safetyCase.assignedOfficer && req.user?._id) set.assignedOfficer = req.user._id;
+  // Compare-and-set so two officers cannot both apply a transition from the same state.
+  const updated = await SafetyCase.findOneAndUpdate({ _id: safetyCase._id, status: previousStatus }, { $set: set }, { new: true });
+  if (!updated) {
+    res.status(409).json({ success: false, code: "STATUS_CONFLICT", message: "The case status changed. Refresh and try again." });
+    return;
+  }
   await logAudit({
-    action: `safety_case_status_${status}`,
-    actor: req.user?.name ?? "admin",
-    actorId: req.user?._id?.toString(),
-    entity: "SafetyCase",
-    targetId: safetyCase._id.toString(),
-    metadata: { previousStatus: safetyCase.status, newStatus: status },
+    action: `safety_case_status_${status}`, actor: req.user?.name ?? "admin", actorId: req.user?._id?.toString(),
+    entity: "SafetyCase", targetId: safetyCase._id.toString(), metadata: { previousStatus, newStatus: status },
   });
   res.json({ success: true, message: `Safety case status updated to ${status}.` });
 };
@@ -843,41 +878,29 @@ export const updateSafetyCaseStatus = async (req: AuthRequest, res: Response): P
 // @route   POST /api/admin/safety/cases/:id/dismiss
 // @access  Private (admin, safety.resolve)
 export const dismissSafetyCase = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { id } = req.params;
-  const { reason } = req.body;
+  const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
 
-  const safetyCase = await SafetyCase.findById(id);
-  if (!safetyCase) {
-    res.status(404).json({ success: false, message: "Safety case not found" });
-    return;
-  }
+  const safetyCase = await loadScopedSafetyCase(req, res);
+  if (!safetyCase) return;
 
   if (safetyCase.caseType === "billing_dispute") {
     res.status(409).json({ success: false, code: "USE_BILLING_DISPUTE_ENDPOINT", message: "Billing disputes are resolved through /api/admin/billing-disputes (evidence gate, payout hold and refund audit apply)." });
     return;
   }
-
   if (safetyCase.status === "resolved" || safetyCase.status === "dismissed") {
-    res.status(409).json({
-      success: false,
-      message: `Safety case already ${safetyCase.status} — cannot dismiss again.`,
-    });
+    res.status(409).json({ success: false, message: `Safety case already ${safetyCase.status} — cannot dismiss again.` });
     return;
   }
 
   safetyCase.status = "dismissed";
-  safetyCase.resolutionSummary = reason ? reason.trim() : "Dismissed without further action.";
+  safetyCase.resolutionSummary = reason?.trim() ? reason.trim().slice(0, 2000) : "Dismissed without further action.";
   safetyCase.resolvedAt = new Date();
   safetyCase.assignedOfficer = req.user?._id;
   await safetyCase.save({ validateBeforeSave: false });
 
   await logAudit({
-    action: "safety_case_dismissed",
-    actor: req.user?.name ?? "admin",
-    actorId: req.user?._id?.toString(),
-    entity: "SafetyCase",
-    targetId: safetyCase._id.toString(),
-    metadata: { reason: safetyCase.resolutionSummary },
+    action: "safety_case_dismissed", actor: req.user?.name ?? "admin", actorId: req.user?._id?.toString(),
+    entity: "SafetyCase", targetId: safetyCase._id.toString(), metadata: { reason: safetyCase.resolutionSummary },
   });
   res.json({ success: true, message: "Safety case dismissed." });
 };

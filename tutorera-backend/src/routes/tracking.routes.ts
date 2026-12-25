@@ -28,7 +28,7 @@ import { protect, authorize } from "../middlewares/auth.middleware";
 import { requirePermission } from "../middlewares/rbac.middleware";
 import { enforceCountryScope } from "../middlewares/countryScope.middleware";
 import { trackingLimiter, tutorRotateLimiter } from "../middlewares/rateLimiters";
-import { uploadVerification } from "../middlewares/upload.middleware";
+import { uploadVerification, enforceFieldSizeLimits } from "../middlewares/upload.middleware";
 
 const router = Router();
 
@@ -79,6 +79,7 @@ router.post(
     { name: "policeCertificate", maxCount: 1 },
     { name: "videoIntro", maxCount: 1 },
   ]),
+  enforceFieldSizeLimits,
   uploadApplicationDocumentOnBehalf
 );
 
