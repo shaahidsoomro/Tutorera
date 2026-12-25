@@ -815,13 +815,6 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
   try {
     const { subject, html } = passwordResetOtpEmail(user.name, otp);
     await sendEmail({ to: user.email, subject, html, eventType: "password_reset_requested", category: "Auth", requireDelivery: true });
-    /* const result = await resend.emails.send({
-      from: "TUTORERA® <noreply@tutorera.ac.pk>",
-      to: user.email,
-      subject,
-      html: renderBrandedEmail({ subject, html }),
-    });
-    if (result.error) throw new Error(result.error.message); */
   } catch (err) {
     // Roll back the OTP so a stale, unsent code cannot be guessed
     user.resetPasswordToken = undefined;
