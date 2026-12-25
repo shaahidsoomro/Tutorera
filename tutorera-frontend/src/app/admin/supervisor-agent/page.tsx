@@ -165,6 +165,7 @@ export default function SupervisorAgentPage() {
       status: "active",
     },
   ]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   useEffect(() => {
     let active = true;
     api.get("/admin/agents").then(({ data }) => {
@@ -182,7 +183,6 @@ export default function SupervisorAgentPage() {
     }).catch(() => { /* history is an enhancement; execution remains available */ });
     return () => { active = false; };
   }, []);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [expandedAgent, setExpandedAgent] = useState<string | null>(null);
 
   const handleExecute = async (q: string) => {
