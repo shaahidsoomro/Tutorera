@@ -1440,9 +1440,11 @@ export const getTutor360 = async (req: AuthRequest, res: Response): Promise<void
 
   const acceptedBids = bids.filter((b) => b.status === "accepted").length;
   const winRate = bids.length ? Math.round((acceptedBids / bids.length) * 100) : 0;
-  const totalEarnings = bookings
-    .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
-    .reduce((s, b) => s + (b.tutorNet || b.tutorPayout || 0), 0);
+  const totalEarnings = sumMoney(
+    bookings
+      .filter((b) => ["received", "confirmed"].includes(b.paymentStatus))
+      .map((b) => b.tutorNet || b.tutorPayout || 0)
+  );
 
   res.json({
     success: true,
@@ -1645,7 +1647,7 @@ export const getGlobalAnalytics = async (req: AuthRequest, res: Response) => {
     totalTutors: countries.reduce((s, c) => s + c.totalTutors, 0),
     totalStudents: countries.reduce((s, c) => s + c.totalStudents, 0),
     totalBookings: countries.reduce((s, c) => s + c.totalBookings, 0),
-    totalRevenueUSD: countries.reduce((s, c) => s + c.totalRevenueUSD, 0),
+    totalRevenueUSD: sumMoney(countries.map((c) => c.totalRevenueUSD)),
     countries,
   });
 };

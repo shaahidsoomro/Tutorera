@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 import Bid from "../models/Bid.model";
 import Request, { IRequest } from "../models/Request.model";
+import { sumMoney } from "../utils/money";
 
 export type RequestLossReason =
   | "no_tutor_supply"
@@ -37,7 +38,7 @@ function inferLossReason(request: IRequest, offerRows: Array<{ amount?: number; 
   const budgetCeiling = privateMaximumBudget || proposedBudget;
   const offerAmounts = offerRows.map((offer) => normalizeAmount(offer.amount)).filter((amount): amount is number => Boolean(amount));
   const minimumOffer = offerAmounts.length ? Math.min(...offerAmounts) : undefined;
-  const averageOffer = offerAmounts.length ? offerAmounts.reduce((sum, amount) => sum + amount, 0) / offerAmounts.length : undefined;
+  const averageOffer = offerAmounts.length ? sumMoney(offerAmounts) / offerAmounts.length : undefined;
   const allOffersAboveBudget = Boolean(budgetCeiling && offerAmounts.length && offerAmounts.every((amount) => amount > budgetCeiling));
   const muchHigherThanBudget = Boolean(budgetCeiling && minimumOffer && minimumOffer > budgetCeiling * 1.2);
 
