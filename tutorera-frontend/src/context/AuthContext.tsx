@@ -1,7 +1,7 @@
 "use client";
 
 import api from "@/lib/axios";
-import { logoutWithRetry } from "@/lib/logoutRequest";
+import { logoutWithRetry, sendLogoutRequest } from "@/lib/logoutRequest";
 import { createContext,ReactNode,useContext,useEffect,useState } from "react";
 
 interface User {
@@ -149,21 +149,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logout = async () => {
-    // Always clear local session state first, whether or not the server call succeeds.
+    // Clear local session state synchronously: the UI is signed out immediately.
     const sessionToken = token;
     setUser(null);
     setToken(null);
-    // The httpOnly cookie and server-side session can only be ended by the backend: call it
-    // (retrying once) and never let a failure keep the user "logged in" locally.
-    const outcome = await logoutWithRetry(
-      (t) => api.post("/auth/logout", undefined, {
-        timeout: 4000,
-        // The default header is dropped by the effect above once the token is cleared.
-        headers: t ? { Authorization: `Bearer ${t}` } : undefined,
-      }),
-      sessionToken,
-    );
-    if (!outcome.ok) console.error("Logout request failed after retry; the server session may still be active.");
+    // The httpOnly cookie and server session can only be ended by the backend. Fire the request
+    // (keepalive, so it survives navigation) with one background retry, and never await it:
+    // logout must not block the redirect on the network. Callers that `await logout()` resolve now.
+    void logoutWithRetry((t) => sendLogoutRequest(String(api.defaults.baseURL ?? ""), t), sessionToken).then((outcome) => {
+      if (!outcome.ok) console.error("Logout request failed after retry; the server session may still be active.");
+    });
   };
 
   return (
