@@ -13,6 +13,10 @@ const UNIT_TEST_PATTERN = [
   "<rootDir>/src/tests/postalLookup.controller.unit.test.ts",
   // Human Approval Workflow — all DB calls are mocked
   "<rootDir>/src/tests/adminApproval.test.ts",
+  // Public stats police-verified count (models mocked)
+  "<rootDir>/src/tests/publicStatsPolice.test.ts",
+  // Guardian booking chat access (models mocked)
+  "<rootDir>/src/tests/chatGuardianBooking.test.ts",
   // Admin UI permission map parity (reads the frontend file; no DB)
   "<rootDir>/src/tests/frontendRbacParity.test.ts",
   // Payment totals aggregate (Booking model mocked)
