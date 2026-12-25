@@ -148,7 +148,7 @@ async function applyHold(caseId: IdLike, bookingId: IdLike, caseNo: string): Pro
       { _id: caseId },
       {
         $set: { recoveryRequired: true, recoveryFlaggedAt: new Date() },
-        $push: { financeTasks: { type: "payout_recovery", status: "open", note: `Payout already processing/paid when dispute ${caseNo} opened. Admin must decide on recovery; no automatic clawback.`, createdAt: new Date() } },
+        $push: { financeTasks: { type: "payout_recovery", status: "open", note: `Payout already processing/paid when dispute ${caseNo} opened. No automatic clawback. If the dispute ends in a refund, the tutor recovery is created by the REFUND path, not here: when finance records the external settlement on that refund request (POST /admin/refund-requests/:id/external-transfer) the admin must send acknowledgeRecovery: true; the receivable is then created and linked to this case, and this task is closed automatically. Do not raise a separate recovery. Outcomes without a refund (release to tutor, split) never create a receivable automatically.`, createdAt: new Date() } },
       }
     );
     await notifyAdmins("Recovery required on billing dispute", `Dispute ${caseNo}: the tutor payout was already processing/paid. Manual recovery decision needed.`);
@@ -432,6 +432,38 @@ export function planOutcome(input: OutcomeInput, cap: number): Result<Plan> {
 type RefundDecision = { execution: "refund_request_created" | "admin_task" | "none"; refundRequest?: Types.ObjectId; task?: string; settlementTask?: string; partial?: boolean };
 
 /** Idempotency key: one refund per dispute case and outcome. */
+/**
+ * Link the receivable that the REFUND path created for a refund request to the billing dispute that caused the refund.
+ * This never creates a receivable (the refund path owns it: exactly one per refunded amount); it attaches the id to the
+ * case, clears `recoveryRequired` and closes the open `payout_recovery` task, once, with an audit entry.
+ * Idempotent and race-safe: the update is conditional on the case not yet carrying a recovery id.
+ */
+export async function linkRefundRecoveryToDispute(
+  refund: { _id: IdLike; sourceKey?: string },
+  recoveryId: IdLike,
+  actor: { _id?: IdLike; name?: string },
+  session?: mongoose.ClientSession,
+): Promise<boolean> {
+  let match: Record<string, unknown> | null = null;
+  const m = /^billing_dispute:([0-9a-f]{24}):/i.exec(refund.sourceKey ?? "");
+  if (m) match = { _id: new Types.ObjectId(m[1]) };
+  else match = { "resolution.refundRequest": new Types.ObjectId(id(refund._id)) }; // full refunds carry no sourceKey
+  const now = new Date();
+  const linked = await SafetyCase.findOneAndUpdate(
+    { ...match, caseType: "billing_dispute", recoveryId: { $exists: false } },
+    {
+      $set: { recoveryId: new Types.ObjectId(id(recoveryId)), recoveryRequired: false, "financeTasks.$[t].status": "done", "financeTasks.$[t].completedAt": now, "financeTasks.$[t].recoveryId": new Types.ObjectId(id(recoveryId)) },
+    },
+    { arrayFilters: [{ "t.type": "payout_recovery", "t.status": "open" }], returnDocument: "after", session },
+  );
+  if (!linked) return false;
+  await logAudit({
+    action: "billing_dispute_recovery_linked", actor: actor.name ?? "admin", actorId: actor._id ? id(actor._id) : undefined, entity: "SafetyCase", targetId: id(linked._id),
+    metadata: { caseId: linked.caseId, refundRequest: id(refund._id), tutorRecovery: id(recoveryId), createdBy: "refund_path" },
+  }, session);
+  return true;
+}
+
 export const refundSourceKey = (caseId: IdLike, outcome: string): string => `billing_dispute:${id(caseId)}:${outcome}`;
 
 /**
@@ -542,6 +574,12 @@ async function applyPlan(c: ISafetyCase, booking: IBooking, plan: Plan, admin: {
       action: "billing_dispute_partial_refund_recorded", actor: admin.name ?? "admin", actorId: id(admin._id), entity: "RefundRequest", targetId: id(refundExec.refundRequest),
       metadata: { caseId: c.caseId, amount: plan.refundAmount, sourceKey: refundSourceKey(c._id, plan.outcome), moneyMoved: false, ledgerWritten: false, settlement: "external_two_person" },
     });
+  }
+  if (c.recoveryRequired && refundExec.refundRequest) {
+    // Payout was already processing/paid: tell finance the exact next step, on the open payout_recovery task.
+    await SafetyCase.updateOne({ _id: c._id }, { $set: { "financeTasks.$[t].note": `Refund request ${id(refundExec.refundRequest)} (amount ${plan.refundAmount}) is approved but the tutor was already paid. Next step: finance records the external settlement via POST /admin/refund-requests/${id(refundExec.refundRequest)}/external-transfer with acknowledgeRecovery: true (by a different admin than the approver). That step creates the single tutor recovery receivable and links it here; do not create one manually.` } }, { arrayFilters: [{ "t.type": "payout_recovery", "t.status": "open" }] });
+  } else if (c.recoveryRequired && refundExec.task) {
+    tasks[0].note += " The tutor payout was already processing/paid when the dispute opened: NO tutor recovery is created automatically for a manual refund; a super admin/finance must raise it explicitly if the refund is paid.";
   }
   if (tasks.length) await notifyAdmins("Finance follow-up on billing dispute", tasks.map((t) => t.note).join(" | "));
   await notifyBothParties(booking, `Billing dispute ${c.caseId} ${ctx.appeal ? "appeal decided" : "resolved"}`,

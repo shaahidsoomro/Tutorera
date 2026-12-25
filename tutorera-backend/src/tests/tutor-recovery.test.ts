@@ -27,6 +27,7 @@ jest.mock("../utils/sendEmail", () => jest.fn().mockResolvedValue(undefined));
 
 let notify: jest.SpyInstance;
 beforeEach(() => { notify = jest.spyOn(NotificationService, "publishEvent").mockResolvedValue(undefined); });
+// Setup receivables notify the tutor (payout.recovery_created); the zero-net tests assert on the batch notification only.
 afterEach(() => { notify.mockRestore(); });
 
 let n = 0;
@@ -54,6 +55,7 @@ async function receivable(student: any, tutor: any, owed: number, opts: { curren
   const paid = await booking(student, tutor, { payoutStatus: "paid", currency: opts.currency ?? "USD", studentTotal: Math.max(owed, 60), tutorPayout: 50 });
   const { recovery } = await createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId: new mongoose.Types.ObjectId(), amountOwed: owed });
   if (opts.createdAt) await TutorRecovery.collection.updateOne({ _id: recovery._id }, { $set: { createdAt: opts.createdAt } });
+  notify.mockClear(); // setup notification (payout.recovery_created) is not under test in the netting suites
   return recovery;
 }
 
@@ -76,8 +78,11 @@ describe("createTutorRecovery", () => {
 
     // The same source with a different amount is a conflict, never a second receivable.
     await expect(createTutorRecovery({ bookingId: paid._id, source: "refund_request", sourceId, amountOwed: 10 })).rejects.toMatchObject({ code: "RECOVERY_SOURCE_CONFLICT" });
-    // The same id under another source is a different receivable.
-    await createTutorRecovery({ bookingId: paid._id, source: "billing_dispute", sourceId, amountOwed: 50 });
+    // The same id under another source for the same booking+amount is NOT a second receivable (cross-source guard).
+    const other = await createTutorRecovery({ bookingId: paid._id, source: "billing_dispute", sourceId, amountOwed: 50 });
+    expect(other.created).toBe(false);
+    // A different amount under another source is a different receivable.
+    await createTutorRecovery({ bookingId: paid._id, source: "billing_dispute", sourceId, amountOwed: 40 });
     expect(await TutorRecovery.countDocuments()).toBe(2);
   });
 
