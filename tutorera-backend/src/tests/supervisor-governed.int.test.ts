@@ -219,6 +219,7 @@ describe("Supervisor governed execution", () => {
     const saved = await SupervisorExecution.create({
       correlationId: result.correlationId,
       requestedBy: "admin-6",
+      query: result.query,
       intent: result.query,
       intentId: result.intent,
       status: result.status,
