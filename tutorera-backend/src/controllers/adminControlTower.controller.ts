@@ -649,20 +649,38 @@ export const resolveSafetyCase = async (req: AuthRequest, res: Response): Promis
       if (["account_suspended", "account_banned"].includes(actionTaken)) {
         const reportedUser = await User.findById(safetyCase.reportedUser).session(session);
         if (reportedUser) {
-          const previousStatus = reportedUser.accountStatus || "active";
+          // T5: write the canonical moderation fields (the same ones
+          // enforceAccountAction uses) so the account is blocked everywhere
+          // moderationStatus/suspendedAt is checked and can be reinstated via
+          // the normal enforcement path. `accountStatus` is the tutor
+          // application lifecycle and has no suspended/banned values.
+          const enforcedAt = new Date();
+          const banned = actionTaken === "account_banned";
+          const previousStatus = reportedUser.moderationStatus || "active";
           reportedUser.isActive = false;
-          reportedUser.accountStatus = actionTaken === "account_banned" ? "banned" : "suspended";
-          reportedUser.sessionInvalidBefore = new Date();
+          reportedUser.moderationStatus = banned ? "banned" : "suspended";
+          if (banned) {
+            reportedUser.bannedAt = enforcedAt;
+            reportedUser.suspendedAt = undefined;
+            reportedUser.suspendedUntil = undefined;
+          } else {
+            reportedUser.suspendedAt = enforcedAt;
+            reportedUser.bannedAt = undefined;
+          }
+          reportedUser.moderationReason = resolutionSummary.trim().slice(0, 1000);
+          reportedUser.moderatedBy = req.user?._id;
+          reportedUser.moderationCase = safetyCase._id;
+          reportedUser.sessionInvalidBefore = enforcedAt;
           await reportedUser.save({ session, validateBeforeSave: false });
 
           await AccountEnforcement.create([{
             user: safetyCase.reportedUser,
             action: actionTaken === "account_banned" ? "banned" : "suspended",
-            reason: resolutionSummary.trim(),
+            reason: resolutionSummary.trim().slice(0, 1000),
             actor: new mongoose.Types.ObjectId(req.user?._id),
             safetyCase: safetyCase._id,
             previousStatus,
-            resultingStatus: reportedUser.accountStatus,
+            resultingStatus: reportedUser.moderationStatus,
           }], { session });
         }
       }

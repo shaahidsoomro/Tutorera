@@ -26,6 +26,7 @@ import {
   grandfatherExistingSubjects,
   syncApprovedSubjects,
   NOT_ELIGIBLE_MESSAGE,
+  AUTO_APPROVAL_REASON,
   resolveTeachingEligibility,
 } from "../services/subjectEligibility.service";
 
@@ -62,6 +63,20 @@ describe("subjectEligibility.service", () => {
     expect((await approveSubjectEligibility(profile, subject.name, ["O-Level"], { name: "Admin" }, "Reviewed certificate")).success).toBe(false);
     reviewSubjectEvidence(entry, 0, "approved", "Chemistry certificate verified", user._id.toString());
     expect((await approveSubjectEligibility(profile, subject.name, ["O-Level"], { name: "Admin" }, "Reviewed certificate")).success).toBe(true);
+  });
+
+  it("audit T7: the canned auto-approval rationale never satisfies manual review of a conditional subject", async () => {
+    const { user, profile } = await makeTutor();
+    const subject = await Subject.create({ code: "SUB-COND-T7", name: "Conditional Biology", slug: "conditional-biology-t7", category: "Science", level: [] });
+    await TeachingEligibilityRule.create({ discipline: profile.education[0].disciplineRef, subject: subject._id, eligibilityType: "conditional", evidenceRequired: true });
+    await requestSubjectEligibility(profile, subject.name, { discipline: "Fixture Science" });
+    const entry = profile.subjectEligibility![0];
+    entry.evidence = [{ url: "private-url", publicId: "private-id", status: "pending" }];
+    reviewSubjectEvidence(entry, 0, "approved", "Biology certificate verified", user._id.toString());
+    const canned = await approveSubjectEligibility(profile, subject.name, ["O-Level"], { name: "Admin" }, AUTO_APPROVAL_REASON);
+    expect(canned.success).toBe(false);
+    expect(entry.status).not.toBe("approved");
+    expect((await approveSubjectEligibility(profile, subject.name, ["O-Level"], { name: "Admin" }, "Certificate reviewed against syllabus")).success).toBe(true);
   });
 
   it("allows a minimum-degree rule only after the linked degree level is verified", async () => {

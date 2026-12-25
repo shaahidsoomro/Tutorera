@@ -645,6 +645,9 @@ export const publishAdminAgreement = async (req: AuthRequest, res: Response): Pr
       // isAgreementSatisfied() returns false, and revoke marketplace
       // eligibility until they sign the new version.
       p.agreementAcceptedAt = undefined;
+      // The permanent legacy flag would otherwise keep isAgreementSatisfied()
+      // true; acceptance of the new version sets it back to "accepted".
+      p.legacyAgreementStatus = "reacceptance_pending";
       p.marketplaceEligible = false;
       await p.save({ validateBeforeSave: false });
     }

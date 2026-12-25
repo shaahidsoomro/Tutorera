@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import TutorProfile, { ITutorProfile } from "../models/TutorProfile.model";
 import AuditLog from "../models/AuditLog.model";
 import TutorApplicationStatusHistory from "../models/TutorApplicationStatusHistory.model";
-import { approveSubjectEligibility, refreshPendingEligibilityHints, rejectSubjectEligibility, revokeSubjectEligibility } from "./subjectEligibility.service";
+import { AUTO_APPROVAL_REASON, approveSubjectEligibility, refreshPendingEligibilityHints, rejectSubjectEligibility, revokeSubjectEligibility } from "./subjectEligibility.service";
 import { EDUCATION_LEVELS, normalizeEducationLevel } from "../config/educationLevels";
 
 export class SubjectDecisionError extends Error {
@@ -46,7 +46,7 @@ export async function commitSubjectDecision(input: {
       await AuditLog.create([{ action: `subject_eligibility_${entry.status}`, actor: input.actor.name,
         actorId: input.actor.id, entity: "TutorProfile", targetId: profile._id.toString(), targetName: profile.fullName,
         metadata: { subject: entry.subject, previousStatus, status: entry.status, levels: entry.levels,
-          reason: input.reason.trim(), flaggedBookings, qualificationIndex: entry.qualificationIndex,
+          reason: input.reason.trim(), automated: input.reason.trim() === AUTO_APPROVAL_REASON || undefined, flaggedBookings, qualificationIndex: entry.qualificationIndex,
           ruleId: entry.eligibilityRuleRef?.toString() } }], { session });
       await TutorApplicationStatusHistory.create([{ tutor: profile.user, tutorProfile: profile._id,
         actor: input.actor.name, actorId: input.actor.id, actorRole: "admin", isPublic: false,
@@ -58,7 +58,7 @@ export async function commitSubjectDecision(input: {
   } finally { await session.endSession(); }
 }
 
-export const AUTO_APPROVAL_REASON = "Auto-approved with verified qualification";
+export { AUTO_APPROVAL_REASON };
 
 /**
  * Approving a qualification approves the tutor's pending subjects that the

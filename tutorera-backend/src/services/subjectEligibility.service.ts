@@ -25,6 +25,8 @@ import { hasCurrentQualificationReview, meetsMinimumDegreeLevel } from "./qualif
 import { hasApprovedSubjectEvidence } from "./subjectEvidenceReview.service";
 import { isApprovalExempt } from "./eligibility.service";
 
+/** Canned rationale used by autoApproveEligibleSubjects; never valid for manual-review subjects. */
+export const AUTO_APPROVAL_REASON = "Auto-approved with verified qualification";
 export const NOT_ELIGIBLE_MESSAGE = "You are not approved to teach this subject or level. Submit a relevant qualification for admin review.";
 
 function normalize(value: string): string {
@@ -241,6 +243,12 @@ export async function approveSubjectEligibility(
     return { success: false, message: "No documented qualification satisfies the active subject eligibility rule. Review the qualification and any minimum-degree requirement before approval." };
   }
   const currentResolution = approvedQualification.resolution;
+  // T7: the canned automatic-approval rationale is only valid for direct
+  // matches; it must never satisfy the explicit-rationale requirement for
+  // conditional/off-discipline subjects, even if a stale hint let one through.
+  if (currentResolution.eligibilityType !== "direct" && approvalReason.trim() === AUTO_APPROVAL_REASON) {
+    return { success: false, message: "This subject requires a manual, evidence-based approval rationale; automatic approval is not permitted." };
+  }
   if (currentResolution.eligibilityType === "conditional" && !approvalReason.trim()) {
     return { success: false, message: "Conditional subject approval requires an explicit evidence-review rationale." };
   }
