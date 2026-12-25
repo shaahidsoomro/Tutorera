@@ -42,8 +42,26 @@ export const getCountries = async (_req: Request, res: Response): Promise<void> 
   // Public reads must not seed or overwrite administrator market/tax settings.
   // Provision markets through explicit migration/bootstrap operations instead.
   const markets = await MarketConfig.find({ isActive: true, launchStatus: { $in: ["live", "beta"] } }).sort({ launchStatus: 1, countryName: 1 }).lean();
-  const countries = await Country.find({ iso2: { $in: markets.map((m) => m.countryCode) } }).lean();
-  const normalized = new Map(countries.map((country) => [country.iso2, country]));
+  let countries = await Country.find({ iso2: { $in: markets.map((m) => m.countryCode) } }).lean();
+  // Fallback to external API when database has no geo records
+  if (countries.length === 0) {
+    const apiCountries = await fetchCountriesFromApi();
+    const apiMap = new Map(apiCountries.map((c: any) => [c.iso2, c]));
+    countries = markets.map((m) => {
+      const geo = apiMap.get(m.countryCode);
+      return {
+        _id: undefined,
+        iso2: m.countryCode,
+        iso3: m.iso3 || (geo as any)?.iso3,
+        name: m.countryName,
+        flag: (geo as any)?.flag || "🌐",
+        curricula: [],
+        timezones: m.timezones?.length ? m.timezones : (geo as any)?.timezones || [m.timezone],
+        dialCode: m.dialCode || (geo as any)?.dialCode,
+      } as any;
+    });
+  }
+  const normalized = new Map(countries.map((country: any) => [country.iso2, country]));
   const list = markets.map((market) => {
     const geo = normalized.get(market.countryCode);
     return {
@@ -65,10 +83,69 @@ export const getCountries = async (_req: Request, res: Response): Promise<void> 
   res.json({ success: true, count: list.length, countries: list, subjects, levels: MASTER_LEVELS, currencies: Object.values(SUPPORTED_CURRENCIES) });
 };
 
+// ── External geo API fallback helpers ────────────────────────────────────────
+// When the database has no geo records (e.g. before the GeoNames import runs),
+// these helpers fetch from free public APIs so the app still works out of the box.
+
+async function fetchCountriesFromApi(): Promise<Record<string, unknown>[]> {
+  try {
+    const { data } = await axios.get("https://restcountries.com/v3.1/all?fields=name,cca2,cca3,currencies,flag,timezones,languages", { timeout: 10000 });
+    return (Array.isArray(data) ? data : []).map((c: any) => ({
+      iso2: c.cca2,
+      iso3: c.cca3,
+      name: c.name?.common || c.cca2,
+      flag: c.flag || "🌐",
+      timezones: c.timezones || [],
+      languages: Object.values(c.languages || {}),
+      curricula: [],
+      dialCode: "",
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchRegionsFromApi(countryCode: string): Promise<Record<string, unknown>[]> {
+  try {
+    const { data } = await axios.post("https://countriesnow.space/api/v0.1/countries/states", { country: countryCode }, { timeout: 10000 });
+    const states = data?.data?.states || [];
+    return states.map((s: any, i: number) => ({
+      _id: `api-${countryCode}-${i}`,
+      countryCode,
+      code: s.state_code || s.name,
+      name: s.name,
+      enabled: true,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchCitiesFromApi(countryCode: string, query: string): Promise<Record<string, unknown>[]> {
+  try {
+    const { data } = await axios.post("https://countriesnow.space/api/v0.1/countries/cities", { country: countryCode }, { timeout: 10000 });
+    const cities = data?.data || [];
+    const filtered = query ? cities.filter((c: string) => c.toLowerCase().includes(query.toLowerCase())) : cities;
+    return filtered.slice(0, 100).map((name: string, i: number) => ({
+      _id: `api-${countryCode}-${i}`,
+      countryCode,
+      name,
+      enabled: true,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+// ── End external geo API fallback helpers ────────────────────────────────────
+
 export const getRegions = async (req: Request, res: Response): Promise<void> => {
   const countryCode = String(req.query.country || "").toUpperCase();
   if (!countryCode) { res.status(400).json({ success: false, message: "country is required." }); return; }
-  const regions = await Region.find({ countryCode, enabled: true }).sort({ name: 1 }).limit(pageSize(req.query.limit)).lean();
+  let regions = await Region.find({ countryCode, enabled: true }).sort({ name: 1 }).limit(pageSize(req.query.limit)).lean();
+  if (regions.length === 0) {
+    regions = await fetchRegionsFromApi(countryCode) as any;
+  }
   res.json({ success: true, count: regions.length, regions });
 };
 
@@ -80,7 +157,11 @@ export const getCities = async (req: Request, res: Response): Promise<void> => {
   if (req.query.region) query.region = req.query.region;
   if (req.query.q) query.name = { $regex: safeSearch(req.query.q), $options: "i" };
   if (req.query.cursor) query._id = { $gt: String(req.query.cursor) };
-  const rows = await City.find(query).sort({ _id: 1 }).limit(limit + 1).lean();
+  let rows = await City.find(query).sort({ _id: 1 }).limit(limit + 1).lean();
+  if (rows.length === 0) {
+    const apiCities = await fetchCitiesFromApi(countryCode, String(req.query.q || ""));
+    rows = apiCities.slice(0, limit + 1) as any;
+  }
   const cities = rows.slice(0, limit);
   res.json({ success: true, count: cities.length, cities, nextCursor: rows.length > limit ? cities[cities.length - 1]?._id : null });
 };
