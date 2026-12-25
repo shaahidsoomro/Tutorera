@@ -19,6 +19,8 @@ const UNIT_TEST_PATTERN = [
   "<rootDir>/src/tests/paymentSummary.test.ts",
   // Infrastructure Probe — all external deps are mocked
   "<rootDir>/src/tests/infrastructureProbe.test.ts",
+  // Error reporting seam + Sentry PII scrubbing — pure functions
+  "<rootDir>/src/tests/errorReporting.unit.test.ts",
 ];
 
 module.exports = {
