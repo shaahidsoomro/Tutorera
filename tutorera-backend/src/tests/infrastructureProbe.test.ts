@@ -14,7 +14,7 @@ jest.mock("../models/ScheduledJobRun.model", () => ({
 
 import ScheduledJobLease from "../models/ScheduledJobLease.model";
 import ScheduledJobRun from "../models/ScheduledJobRun.model";
-import { runInfrastructureProbes } from "../services/infrastructureProbe.service";
+import { runInfrastructureProbes, memorySource } from "../services/infrastructureProbe.service";
 
 describe("runInfrastructureProbes", () => {
   beforeEach(() => jest.clearAllMocks());
@@ -22,11 +22,15 @@ describe("runInfrastructureProbes", () => {
   it("returns healthy overall when all probes pass", async () => {
     // The memory probe reports degraded above 512 MB of heap; a long in-band
     // Jest run can exceed that, so pin the heap to a representative value.
-    const memSpy = jest.spyOn(process, "memoryUsage").mockReturnValue({ rss: 0, heapTotal: 0, heapUsed: 100 * 1024 * 1024, external: 0, arrayBuffers: 0 });
-    const report = await runInfrastructureProbes();
-    memSpy.mockRestore();
-    expect(report.overallStatus).toBe("healthy");
-    expect(report.probes.length).toBeGreaterThanOrEqual(3);
+    const originalMemory = memorySource.get;
+    memorySource.get = () => ({ rss: 0, heapTotal: 0, heapUsed: 100 * 1024 * 1024, external: 0, arrayBuffers: 0 });
+    try {
+      const report = await runInfrastructureProbes();
+      expect(report.overallStatus).toBe("healthy");
+      expect(report.probes.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      memorySource.get = originalMemory;
+    }
   });
 
   it("includes a database probe with status", async () => {

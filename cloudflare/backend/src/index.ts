@@ -64,7 +64,7 @@ export class TutoreraBackend extends DurableObject<Env> {
     if (mongoose.connection.readyState !== 1) {
       this.connecting ??= mongoose.connect(this.env.MONGO_URI, {
         autoIndex: false, autoCreate: false,
-        maxPoolSize: 1, minPoolSize: 0, maxConnecting: 1,
+        maxPoolSize: 10, minPoolSize: 0, maxConnecting: 5,
         serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000,
       }).finally(() => { this.connecting = undefined; });
       await this.connecting;

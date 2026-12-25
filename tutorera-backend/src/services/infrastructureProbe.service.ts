@@ -24,7 +24,9 @@ export interface InfrastructureReport {
   probes: ProbeResult[];
 }
 
-// ── Individual probes ─────────────────────────────────────────────────────────
+// Mockable memory source so tests can pin heap usage without spying on the
+// non-configurable `process.memoryUsage` (Node 24+).
+export const memorySource = { get: () => process.memoryUsage() };
 
 async function probeDatabase(): Promise<ProbeResult> {
   const checkedAt = new Date().toISOString();
@@ -98,7 +100,7 @@ function probeEnvironment(): ProbeResult {
 function probeMemory(): ProbeResult {
   const checkedAt = new Date().toISOString();
   try {
-    const mem = process.memoryUsage();
+    const mem = memorySource.get();
     const rssMb = Math.round(mem.rss / 1024 / 1024);
     const heapMb = Math.round(mem.heapUsed / 1024 / 1024);
     // Flag if heap usage is above 512 MB — likely a memory leak in a Node worker
