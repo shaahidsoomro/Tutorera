@@ -1,5 +1,6 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 import { minorUnitField } from "./minorUnits";
+import minorUnitsDualWrite from "./plugins/minorUnitsDualWrite";
 
 export interface IOfferNegotiation extends Document {
   offer: Types.ObjectId; senderUser: Types.ObjectId; senderRole: "student" | "tutor";
@@ -29,4 +30,5 @@ const schema = new Schema<IOfferNegotiation>({
   respondedAt: { type: Date },
 }, { timestamps: true });
 schema.index({ offer: 1, sequenceNumber: 1 }, { unique: true });
+schema.plugin(minorUnitsDualWrite, { modelName: "OfferNegotiation" });
 export default mongoose.model<IOfferNegotiation>("OfferNegotiation", schema);

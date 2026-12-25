@@ -1,5 +1,6 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 import { minorUnitField } from "./minorUnits";
+import minorUnitsDualWrite from "./plugins/minorUnitsDualWrite";
 
 /**
  * A receivable the platform holds against a tutor: money refunded to a student AFTER the
@@ -109,4 +110,5 @@ tutorRecoverySchema.index({ tutor: 1, currency: 1, status: 1, createdAt: 1, _id:
 // Admin list / stale detection.
 tutorRecoverySchema.index({ status: 1, lastProgressAt: 1 });
 
+tutorRecoverySchema.plugin(minorUnitsDualWrite, { modelName: "TutorRecovery" });
 export default mongoose.model<ITutorRecovery>("TutorRecovery", tutorRecoverySchema);

@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 import type { MarketplaceFeeQuote } from "../services/pricing.service";
 import { minorUnitField } from "./minorUnits";
+import minorUnitsDualWrite from "./plugins/minorUnitsDualWrite";
 
 export interface IBid extends Document {
   request: Types.ObjectId;
@@ -87,4 +88,5 @@ bidSchema.index({ tutor: 1, createdAt: -1 });
 bidSchema.index({ status: 1, paymentOutcomeUnknown: 1, paymentPendingExpiresAt: 1 });
 bidSchema.index({ status: 1, checkoutStartedAt: 1, paymentPendingExpiresAt: 1 });
 
+bidSchema.plugin(minorUnitsDualWrite, { modelName: "Bid" });
 export default mongoose.model<IBid>("Bid", bidSchema);

@@ -1,5 +1,6 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 import { minorUnitField } from "./minorUnits";
+import minorUnitsDualWrite from "./plugins/minorUnitsDualWrite";
 
 export type RefundReason =
   | "tutor_cancelled"
@@ -71,4 +72,5 @@ refundRequestSchema.index({ status: 1, createdAt: -1 });
 refundRequestSchema.index({ booking: 1 }, { unique: true });
 refundRequestSchema.index({ sourceKey: 1 }, { unique: true, partialFilterExpression: { sourceKey: { $type: "string" } } });
 
+refundRequestSchema.plugin(minorUnitsDualWrite, { modelName: "RefundRequest" });
 export default mongoose.model<IRefundRequest>("RefundRequest", refundRequestSchema);
