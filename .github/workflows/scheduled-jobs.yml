@@ -38,9 +38,6 @@ jobs:
           if [ "$hour" = "03" ] && [ "$minute" = "00" ]; then
             trigger minor-status-refresh
             trigger tutor-reverification-reminders
-          fi
-          # daily 04:00
-          if [ "$hour" = "04" ] && [ "$minute" = "00" ]; then
             trigger agreement-reminder-delivery
             trigger missing-document-reminder-delivery
           fi
