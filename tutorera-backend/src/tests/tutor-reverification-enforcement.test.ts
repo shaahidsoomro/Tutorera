@@ -30,9 +30,6 @@ async function seed() {
   const overdue = await makeTutor({ ...eligible, ...reverification("overdue") });
   const required = await makeTutor({ ...eligible, ...reverification("required") });
   const onlineOnlyOverdue = await makeTutor({ ...eligible, teachingMode: "online", policeVerificationStatus: "not_required", ...reverification("overdue") });
-  // MatchingService.getEligibleTutors filters on `reVerificationRequired: { $exists: false }`, which a
-  // Mongoose-created document (schema default false) never satisfies; drop the field to mirror legacy rows.
-  await TutorProfile.collection.updateMany({}, { $unset: { reVerificationRequired: 1 } });
   return { none, overdue, required, onlineOnlyOverdue };
 }
 const ids = (rows: Array<{ _id: any }>) => rows.map((r) => String(r._id)).sort();

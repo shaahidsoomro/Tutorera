@@ -6,6 +6,7 @@ import AuditLog from "../models/AuditLog.model";
 import TutorApplicationStatusHistory from "../models/TutorApplicationStatusHistory.model";
 import { getApplicableAgreement } from "./legalAgreement.service";
 import { setAccountStatus } from "./accountLifecycle.service";
+import { shouldRetainVisibilityDuringReverification } from "./tutorReverification.service";
 import {
   evaluateMarketplaceAccess,
   hasApprovedTeachingSubject,
@@ -297,6 +298,15 @@ export async function syncTutorActivation(
   const previousStatus = profile.tutorStatus;
   const previousMarketplace = Boolean(profile.marketplaceEligible);
   const previousHome = Boolean(profile.homeTuitionEligible);
+
+  // Re-verification (audit T1): a tutor merely mid re-verification stays as
+  // they are ("stay visible until an admin REJECTS"); this sync must not pause
+  // them or rewrite their status. Same rule as synchronizeReviewVisibility.
+  // Rejections, suspension/termination and admin re-verification holds still
+  // fall through to the normal evaluation below.
+  if (!evalResult.isEligible && shouldRetainVisibilityDuringReverification(profile, evalResult.checks)) {
+    return { profile, activated: previousMarketplace, status: previousStatus as TutorStatus };
+  }
   profile.tutorStatus = evalResult.tutorStatus;
 
   if (evalResult.isEligible) {
