@@ -50,6 +50,14 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
+      - key: EMAIL_PROVIDER
+        value: sendpulse
+      - key: SENDPULSE_API_KEY
+        sync: false
+      - key: SENDPULSE_FROM_EMAIL
+        value: noreply@tutorera.ac.pk
+      - key: SENDPULSE_FROM_NAME
+        value: TUTORERA
       - key: EMAIL_USER
         sync: false
       - key: EMAIL_PASS
@@ -60,5 +68,9 @@ services:
         sync: false
       - key: RAPID_GATEWAY_MERCHANT_ID
         sync: false
+      - key: RAPID_GATEWAY_CLIENT_SECRET
+        sync: false
       - key: RAPID_GATEWAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAPID_GATEWAY_BASE_URL
         sync: false

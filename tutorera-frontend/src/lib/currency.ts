@@ -4,6 +4,7 @@
 // and cached in sessionStorage for the browser session.
 
 import { SUPPORTED_CURRENCIES } from "@/lib/location";
+import api from "@/lib/axios";
 
 const RATES_CACHE_KEY = "tutorera_fx_rates";
 const RATES_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -45,8 +46,8 @@ export async function getExchangeRates(): Promise<Record<string, number>> {
   if (cached) return cached;
 
   if (!_ratesPromise) {
-    _ratesPromise = fetch("/api/v1/locations/exchange-rates")
-      .then((r) => r.json())
+    _ratesPromise = api.get("/locations/exchange-rates")
+      .then((response) => response.data)
       .then((j) => {
         const rates = j?.data as Record<string, number>;
         persistRates(rates);

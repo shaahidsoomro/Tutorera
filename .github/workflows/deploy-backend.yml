@@ -39,6 +39,13 @@ jobs:
       SENDPULSE_API_KEY: ${{ secrets.SENDPULSE_API_KEY }}
       SENDPULSE_FROM_EMAIL: ${{ secrets.SENDPULSE_FROM_EMAIL }}
       SENDPULSE_FROM_NAME: ${{ secrets.SENDPULSE_FROM_NAME }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      RAPID_GATEWAY_MERCHANT_ID: ${{ secrets.RAPID_GATEWAY_MERCHANT_ID }}
+      RAPID_GATEWAY_CLIENT_SECRET: ${{ secrets.RAPID_GATEWAY_CLIENT_SECRET }}
+      RAPID_GATEWAY_BASE_URL: ${{ secrets.RAPID_GATEWAY_BASE_URL }}
+      RAPID_GATEWAY_WEBHOOK_SECRET: ${{ secrets.RAPID_GATEWAY_WEBHOOK_SECRET }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -68,6 +75,13 @@ jobs:
           sync_secret SENDPULSE_API_KEY    "$SENDPULSE_API_KEY"
           sync_secret SENDPULSE_FROM_EMAIL "$SENDPULSE_FROM_EMAIL"
           sync_secret SENDPULSE_FROM_NAME  "$SENDPULSE_FROM_NAME"
+          sync_secret GROQ_API_KEY "$GROQ_API_KEY"
+          sync_secret GOOGLE_CLIENT_ID "$GOOGLE_CLIENT_ID"
+          sync_secret GOOGLE_CLIENT_SECRET "$GOOGLE_CLIENT_SECRET"
+          sync_secret RAPID_GATEWAY_MERCHANT_ID "$RAPID_GATEWAY_MERCHANT_ID"
+          sync_secret RAPID_GATEWAY_CLIENT_SECRET "$RAPID_GATEWAY_CLIENT_SECRET"
+          sync_secret RAPID_GATEWAY_BASE_URL "$RAPID_GATEWAY_BASE_URL"
+          sync_secret RAPID_GATEWAY_WEBHOOK_SECRET "$RAPID_GATEWAY_WEBHOOK_SECRET"
       - name: Require payment migration completed
         run: |
           node --input-type=module -e "import {requireSettings} from './scripts/ci/release-checks.mjs'; requireSettings(process.env,['CLOUDFLARE_API_TOKEN','GITHUB_SHA']);"

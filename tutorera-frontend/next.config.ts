@@ -64,7 +64,7 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
               "font-src 'self' https://fonts.gstatic.com data:",
               "img-src 'self' data: https: blob:",
-              "connect-src 'self' https://api.tutorera.com https://*.cloudinary.com https://www.google-analytics.com https://www.googletagmanager.com wss:",
+              "connect-src 'self' https://api.tutorera.ac.pk https://api.tutorera.com https://*.cloudinary.com https://www.google-analytics.com https://www.googletagmanager.com wss:",
               "frame-src 'self' https://www.google.com https://accounts.google.com",
               "base-uri 'self'",
               "form-action 'self'",
