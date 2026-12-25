@@ -78,7 +78,7 @@ export const submitRefundRequest = async (req: AuthRequest, res: Response): Prom
   // The RefundRequest row is now committed to the database. Both the
   // admin notification and the student receipt below are best-effort —
   // an email-provider outage must not reverse-fail the refund the user
-  // just filed. Previously both calls were unguarded, so a Resend
+  // just filed. Previously both calls were unguarded, so a provider
   // outage would 500 the response after the row was written, trigger
   // the duplicate-guard on retry, and leave the user with no way to
   // confirm their refund was received.
