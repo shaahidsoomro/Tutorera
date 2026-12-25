@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import multer from "multer";
 import logger from "../config/logger";
 
 const errorHandler = (
@@ -10,6 +11,16 @@ const errorHandler = (
   const isMalformedDatabaseId = err.name === "CastError";
   const isDuplicateKey = err.name === "MongoServerError" && err.code === 11000;
   const isValidationError = err.name === "ValidationError";
+  // Upload limit violations are client errors with safe, fixed messages (not 500s).
+  if (err instanceof multer.MulterError) {
+    const tooLarge = (err as unknown as { code: string }).code === "LIMIT_FILE_SIZE";
+    res.status(tooLarge ? 413 : 400).json({
+      success: false,
+      code: tooLarge ? "FILE_TOO_LARGE" : "INVALID_UPLOAD",
+      message: tooLarge ? "The uploaded file is too large." : "The upload request was not valid. Check the files and try again.",
+    });
+    return;
+  }
   const statusCode = err.statusCode || (isMalformedDatabaseId || isValidationError ? 400 : isDuplicateKey ? 409 : 500);
 
   // Always log the full error server-side, including stack trace, for debugging.

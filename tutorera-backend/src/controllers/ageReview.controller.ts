@@ -65,7 +65,10 @@ export const listPendingAgeReviews = async (req: AuthRequest, res: Response): Pr
     AgeReviewRequest.countDocuments(filter),
     AgeReviewRequest.find(filter).sort({ createdAt: 1, _id: 1 })
       .skip((rawPage - 1) * rawLimit).limit(rawLimit)
-      .select("student reason status createdAt assignedTo assignedAt").lean(),
+      .select("student reason status createdAt assignedTo assignedAt evidenceCheckedBy evidenceCheckedAt")
+      .populate("student", "name email countryCode")
+      .populate("assignedTo", "name")
+      .lean(),
   ]);
   res.setHeader("Cache-Control", "no-store");
   res.json({ success: true, reviews, pagination: {

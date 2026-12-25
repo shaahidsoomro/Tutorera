@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { uploadAvatar, uploadVerificationDocs, uploadSubjectEligibilityEvidence, uploadBlogCoverImage } from "../controllers/upload.controller";
 import { protect, authorize } from "../middlewares/auth.middleware";
-import { uploadAvatar as uploadAvatarMulter, uploadVerification as uploadVerificationMulter, uploadDocument as uploadDocumentMulter, uploadImage as uploadImageMulter } from "../middlewares/upload.middleware";
+import { uploadAvatar as uploadAvatarMulter, uploadVerification as uploadVerificationMulter, uploadDocument as uploadDocumentMulter, uploadImage as uploadImageMulter, enforceFieldSizeLimits } from "../middlewares/upload.middleware";
 import { uploadLimiter } from "../middlewares/rateLimiters";
 
 const router = Router();
@@ -30,6 +30,7 @@ router.post(
   protect,
   authorize("tutor"),
   verificationFields,
+  enforceFieldSizeLimits,
   uploadVerificationDocs
 );
 
@@ -50,6 +51,7 @@ router.post(
   protect,
   authorize("tutor"),
   verificationFields,
+  enforceFieldSizeLimits,
   uploadVerificationDocs
 );
 
@@ -62,4 +64,4 @@ router.post(
   uploadSubjectEligibilityEvidence
 );
 
-export default router;
+export default router;
