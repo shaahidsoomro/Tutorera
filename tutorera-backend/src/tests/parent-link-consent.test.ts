@@ -68,8 +68,10 @@ describe("parent and student account linking", () => {
     });
     const blocked = await agent.post("/api/v1/parent/children").send({
       studentEmail: minor.email, name: minor.name,
-    }).expect(403);
-    expect(blocked.body.code).toBe("GUARDIAN_CONSENT_FLOW_REQUIRED");
+    // Minors are indistinguishable from unknown accounts so parents cannot
+    // probe for under-18 emails; the guardian-consent flow is the only path.
+    }).expect(404);
+    expect(blocked.body.message).toBe("Student account not found.");
     const { default: ParentLinkRequest } = await import("../models/ParentLinkRequest.model");
     expect(await ParentLinkRequest.countDocuments({ parent: parent._id, student: minor._id })).toBe(0);
     expect((await ParentProfile.findOne({ user: parent._id }))?.children.length || 0).toBe(0);
